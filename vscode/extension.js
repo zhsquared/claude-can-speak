@@ -49,11 +49,11 @@ function short(text, max = 60) {
 }
 
 function render() {
-  const { power, back, play, next, section, speed } = items;
+  const { power, back, play, next, section, speed, voice } = items;
   if (cliError) {
     power.text = '$(warning) Read Aloud';
     power.tooltip = `${cliError}\nSet readAloud.cliPath to the claude-can-speak CLI.`;
-    for (const item of [back, play, next, section, speed]) item.hide();
+    for (const item of [back, play, next, section, speed, voice]) item.hide();
     return;
   }
   const on = state.speech === 'on';
@@ -65,6 +65,9 @@ function render() {
   speed.text = `${state.speed || '1.0'}×`;
   speed.tooltip = 'Reading speed. Click to change it.';
   speed.show();
+  voice.text = `$(person) ${state.voice || 'af_heart'}`;
+  voice.tooltip = `Voice: ${state.voice || 'af_heart'}. Click to change it.`;
+  voice.show();
 
   const title = state.title ? `"${state.title}"` : 'this chat';
   const n = Number(state.sentences || 0);
@@ -196,6 +199,26 @@ async function pickSpeed() {
   if (pick) command('speed', pick.value);
 }
 
+async function pickVoice() {
+  let out;
+  try {
+    out = await run('voices');
+  } catch (e) {
+    vscode.window.showWarningMessage(`Read Aloud: ${e.message.replace(/^claude-can-speak: /, '')}`);
+    return;
+  }
+  const choices = out.split('\n').filter(Boolean).map((line) => {
+    const [name, grade, kind] = line.split('\t');
+    const current = name === state.voice ? ', current' : '';
+    return { label: name, description: `grade ${grade}, ${kind}${current}` };
+  });
+  const pick = await vscode.window.showQuickPick(choices, {
+    placeHolder: 'Voice, best graded first',
+    matchOnDescription: true,
+  });
+  if (pick) command('voice', pick.label);
+}
+
 function statusItem(id, name, priority, commandId) {
   const item = vscode.window.createStatusBarItem(id, vscode.StatusBarAlignment.Right, priority);
   item.name = name;
@@ -210,6 +233,7 @@ function activate(context) {
   items.next = statusItem('readAloud.next', 'Read Aloud: Next Section', 103, 'readAloud.next');
   items.section = statusItem('readAloud.section', 'Read Aloud: Section', 102, 'readAloud.pickSection');
   items.speed = statusItem('readAloud.speed', 'Read Aloud: Speed', 101, 'readAloud.pickSpeed');
+  items.voice = statusItem('readAloud.voice', 'Read Aloud: Voice', 100, 'readAloud.pickVoice');
   items.back.text = '$(chevron-left)';
   items.back.tooltip = 'Back a section. Click again at the start of a section for the one before.';
   items.next.text = '$(chevron-right)';
@@ -226,6 +250,7 @@ function activate(context) {
     vscode.commands.registerCommand('readAloud.next', () => command('next')),
     vscode.commands.registerCommand('readAloud.pickSection', pickSection),
     vscode.commands.registerCommand('readAloud.pickSpeed', pickSpeed),
+    vscode.commands.registerCommand('readAloud.pickVoice', pickVoice),
     vscode.commands.registerCommand('readAloud.faster', () => command('speed', '+0.1')),
     vscode.commands.registerCommand('readAloud.slower', () => command('speed', '-0.1')),
     vscode.window.tabGroups.onDidChangeTabs(reportFocus),
