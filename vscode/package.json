@@ -1,8 +1,8 @@
 {
   "name": "read-aloud",
   "displayName": "Read Aloud",
-  "description": "Status bar switch and play/pause for the read-aloud Claude Code plugin, following the focused Claude chat.",
-  "version": "0.1.0",
+  "description": "Status bar controls for the read-aloud Claude Code plugin: on/off, play/pause, sections and speed, following the focused Claude chat.",
+  "version": "0.2.0",
   "publisher": "zhsquared",
   "private": true,
   "license": "MIT",
@@ -30,6 +30,36 @@
       {
         "command": "readAloud.playPause",
         "title": "Play or Pause",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readAloud.back",
+        "title": "Back a Section",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readAloud.next",
+        "title": "Next Section",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readAloud.pickSection",
+        "title": "Play a Section…",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readAloud.pickSpeed",
+        "title": "Change Speed…",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readAloud.faster",
+        "title": "Speed Up by 0.1",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readAloud.slower",
+        "title": "Slow Down by 0.1",
         "category": "Read Aloud"
       }
     ],
