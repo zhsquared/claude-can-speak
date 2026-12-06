@@ -1,22 +1,13 @@
 ---
-description: Control claude-can-speak (status / on / off)
-argument-hint: [status|on|off]
+description: Control read-aloud (status, on, off, stop)
+argument-hint: [status|on|off|stop]
 allowed-tools: Bash(claude-can-speak:*)
 ---
 
-The user invoked the claude-can-speak control command with argument: "$ARGUMENTS"
+The user invoked the read-aloud control command with argument: "$ARGUMENTS"
 
-Run the matching CLI command and report the result plainly. The argument is one
-of `status` (default if empty), `on`, or `off`:
+With the Bash tool, run `claude-can-speak status` if the argument is empty, or
+`claude-can-speak <argument>` if it is `status`, `on`, `off` or `stop`. For any
+other argument, run nothing and list those four.
 
-- empty or `status` -> show current state:
-  !`claude-can-speak status`
-- `on` -> turn the speak-every-reply firehose on:
-  !`if [ "$ARGUMENTS" = "on" ]; then claude-can-speak on; fi`
-- `off` -> turn the firehose off (replies go silent again):
-  !`if [ "$ARGUMENTS" = "off" ]; then claude-can-speak off; fi`
-
-Note for the user if relevant: `claude-can-speak` is a terminal command too; this
-slash command is just a convenience wrapper so the firehose toggle is reachable
-from inside Claude Code. The firehose hook hot-reloads, so `on`/`off` take effect
-on the next reply without restarting the session.
+Reply with the command's result in one short line.

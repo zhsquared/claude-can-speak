@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # claude-can-speak: Claude Code Stop hook that speaks each finished reply.
 #
-# Gated on /voice mode: it reads the same voiceEnabled / voice.enabled flag
-# that the built-in /voice (speech-in) toggles, so one switch controls both
-# directions. Voice off -> this exits silently and Claude Code stays text-only.
+# Speaks only while the firehose flag is on (`claude-can-speak on`).
 #
 # Design contract:
 #   - Non-blocking: synthesis + playback run in a detached background job so
 #     the hook returns immediately and never delays the next turn.
-#   - Fails silent: any error (no docker, no audio, gate off) exits 0 quietly.
+#   - Fails silent: any error (no server, no player, gate off) exits 0 quietly.
 #   - Absolute paths only; no reliance on the caller's PATH or cwd.
 #
 # Provided AS IS, no warranty. See the project README for the full disclaimer.
@@ -17,19 +15,14 @@ set -uo pipefail
 # --- Resolve config -------------------------------------------------------
 CCS_HOME="${CCS_HOME:-$HOME/.config/claude-can-speak}"
 CCS_CONFIG="$CCS_HOME/config.env"
-CONTAINER="${CCS_CONTAINER:-ccs-tts}"
-IMAGE="${CCS_IMAGE:-claude-can-speak:latest}"
-MODELS_DIR="${CCS_MODELS_DIR:-$HOME/.cache/claude-can-speak/models}"
 LOG="$CCS_HOME/claude-can-speak.log"
 PIDFILE="$CCS_HOME/speaking.pid"
 
 # Defaults (overridable via config.env). Chosen from a listening test:
 # Kokoro af_heart, US female, is the most natural.
-ENGINE="kokoro"
+CCS_URL="${CCS_URL:-http://127.0.0.1:8880}"
 VOICE="af_heart"
-LANG="en-us"
 SPEED="1.0"
-MAX_CHARS="700"
 
 # shellcheck source=/dev/null
 [ -f "$CCS_CONFIG" ] && . "$CCS_CONFIG"
@@ -39,13 +32,7 @@ mkdir -p "$CCS_HOME" 2>/dev/null || true
 log() { printf '%s %s\n' "$(date -Is)" "$*" >>"$LOG" 2>/dev/null || true; }
 
 # --- Tool availability ----------------------------------------------------
-command -v docker >/dev/null 2>&1 || { log "no docker; silent"; exit 0; }
-
-PLAYER=""
-for p in pw-play paplay aplay; do
-  if command -v "$p" >/dev/null 2>&1; then PLAYER="$p"; break; fi
-done
-[ -n "$PLAYER" ] || { log "no audio player; silent"; exit 0; }
+command -v pw-play >/dev/null 2>&1 || { log "no pw-play; silent"; exit 0; }
 
 # --- Read the Stop hook payload ------------------------------------------
 PAYLOAD="$(cat)"
@@ -73,12 +60,12 @@ TEXT="$(extract_text)"
 [ -n "$TEXT" ] || { log "no last_assistant_message; silent"; exit 0; }
 
 # --- Clean text for speech ------------------------------------------------
-# Drop fenced code blocks (unlistenable), strip common markdown, collapse
-# whitespace, cap length. Logic lives in clean.py beside this script.
+# Drop code blocks and tables, strip markdown, shorten URLs and paths, one
+# sentence per line. Logic lives in clean.py beside this script.
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLEAN_PY="${CCS_CLEAN_PY:-$SELF_DIR/clean.py}"
 [ -f "$CLEAN_PY" ] || { log "clean.py not found at $CLEAN_PY; silent"; exit 0; }
-CLEAN="$(printf '%s' "$TEXT" | python3 "$CLEAN_PY" "$MAX_CHARS" 2>>"$LOG")"
+CLEAN="$(printf '%s' "$TEXT" | python3 "$CLEAN_PY" 2>>"$LOG")"
 [ -n "$CLEAN" ] || { log "empty after cleaning; silent"; exit 0; }
 
 # --- Interrupt any currently-playing reply --------------------------------
@@ -103,13 +90,11 @@ stop_current
 # and the worker is a process-group leader: an interrupt can signal its whole
 # group (in-flight synth + player) by the single recorded pid. Config is passed
 # through the environment; the cleaned text arrives on the worker's stdin.
-SELF_DIR="${SELF_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 WORKER="${CCS_WORKER:-$SELF_DIR/speak-worker.sh}"
 [ -f "$WORKER" ] || { log "speak-worker.sh not found at $WORKER; silent"; exit 0; }
 
 printf '%s' "$CLEAN" | \
   CCS_HOME="$CCS_HOME" LOG="$LOG" PIDFILE="$PIDFILE" \
-  CONTAINER="$CONTAINER" IMAGE="$IMAGE" MODELS_DIR="$MODELS_DIR" PLAYER="$PLAYER" \
-  ENGINE="$ENGINE" VOICE="$VOICE" CCS_LANG="$LANG" SPEED="$SPEED" \
+  CCS_URL="$CCS_URL" VOICE="$VOICE" SPEED="$SPEED" \
   setsid bash "$WORKER" >/dev/null 2>&1 &
 exit 0

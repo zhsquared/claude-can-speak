@@ -17,25 +17,23 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck
-          shellcheck bin/claude-can-speak lib/claude-can-speak/*.sh container/serve.sh
+          shellcheck bin/claude-can-speak lib/claude-can-speak/*.sh
 
       - name: bash syntax
         run: |
-          for f in bin/claude-can-speak lib/claude-can-speak/*.sh container/serve.sh; do
+          for f in bin/claude-can-speak lib/claude-can-speak/*.sh; do
             bash -n "$f"
           done
 
       - name: python syntax
         run: |
-          python3 -m py_compile container/synth.py lib/claude-can-speak/clean.py
+          python3 -m py_compile lib/claude-can-speak/clean.py lib/claude-can-speak/stream.py
 
-      - name: node + package
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-      - run: node --check bin/cli.js
-      - run: node -e "require('./package.json')"
-      - run: npm pack --dry-run
+      - name: plugin json
+        run: |
+          for f in .claude-plugin/*.json hooks/hooks.json; do
+            python3 -m json.tool "$f" >/dev/null
+          done
 
       - name: guard against em dashes and AI attribution
         run: |
@@ -43,36 +41,3 @@ jobs:
                --include='*.py' --include='*.js' --include='*.json' .; then
             echo "em dash found"; exit 1
           fi
-
-  publish:
-    needs: lint
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: publish to npm
-        # Requires the NPM_TOKEN repository secret (an npm automation token).
-        # Idempotent: if this exact version is already on the registry (for
-        # example, published manually), skip rather than fail the run.
-        run: |
-          name=$(node -p "require('./package.json').name")
-          version=$(node -p "require('./package.json').version")
-          if npm view "$name@$version" version >/dev/null 2>&1; then
-            echo "$name@$version already published, skipping."
-          else
-            npm publish --access public
-          fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: github release
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
