@@ -26,6 +26,13 @@ def last_part(m):
     return parts[-1] + whole[len(path):] if is_path else whole
 
 
+def end_sentence(m):
+    """End a heading or list item with a period so it is read as a sentence."""
+    line = m.group(1).rstrip()
+    core = line.rstrip("*_ ")
+    return line + "." if core and core[-1] not in ".!?:;," else line
+
+
 def clean(text):
     # Remove fenced code blocks and table rows entirely.
     text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
@@ -39,9 +46,11 @@ def clean(text):
     # URLs go before paths, since a URL also has slashes.
     text = URL.sub("link", text)
     text = PATH.sub(last_part, text)
-    # Headings, list bullets, blockquote markers.
-    text = re.sub(r"^[ \t]*#{1,6}[ \t]*", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^[ \t]*[-*+][ \t]+", "", text, flags=re.MULTILINE)
+    # Headings and list items end as sentences; heading and bullet markers go,
+    # list numbers stay. Then blockquote markers.
+    text = re.sub(r"^[ \t]*#{1,6}[ \t]*(.*)$", end_sentence, text, flags=re.MULTILINE)
+    text = re.sub(r"^[ \t]*[-*+][ \t]+(.*)$", end_sentence, text, flags=re.MULTILINE)
+    text = re.sub(r"^([ \t]*\d+[.)][ \t]+.*)$", end_sentence, text, flags=re.MULTILINE)
     text = re.sub(r"^[ \t]*>[ \t]?", "", text, flags=re.MULTILINE)
     # Emphasis markers around a run of text; "_" only at word edges, so
     # snake_case names keep their underscores.
