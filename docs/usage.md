@@ -2,17 +2,39 @@
 
 ## Turn speech on or off
 
-Speech is off until you turn it on. The switch takes effect on the next reply, with no restart.
+Speech is off until you turn it on. On, each reply is read as it arrives; off, replies are saved and read only when you press play (`claude-can-speak toggle`). The switch takes effect on the next reply, with no restart.
 
 - Terminal: `claude-can-speak on`, `claude-can-speak off`, `claude-can-speak status`.
 - Inside Claude Code: `/read-aloud:ccs on`, `/read-aloud:ccs off`, `/read-aloud:ccs status`. Claude runs the CLI and answers in one line, and that answer is read aloud too while speech is on.
+
+## Pause, resume, replay
+
+```sh
+claude-can-speak pause
+claude-can-speak resume
+claude-can-speak toggle
+claude-can-speak replay
+```
+
+- `pause` stops the reply and keeps its place; `resume` starts again at the beginning of the paused sentence, about 1 s later.
+- `toggle` pauses while a reply plays, and otherwise resumes; after a reply ends, it reads it again from the start.
+- `replay` reads the last reply again from the start.
+- `claude-can-speak status` shows the sentence being read or paused at, and the chat.
+
+## Several chats
+
+Each chat keeps its own last reply and its own paused place, and one reply plays at a time.
+
+- With VS Code open and the [status bar controls](vscode.md) installed, only the focused chat's replies are read as they arrive. Other chats' replies wait: focus that chat and press play.
+- Without VS Code, every reply is read.
+- `resume`, `toggle` and `replay` act on the focused chat, else on the chat whose reply came last. Give a session id to pick another: `claude-can-speak replay <session id>`.
 
 ## Stop speech
 
 - Send your next message: the voice stops as soon as you submit it.
 - A new reply replaces the one still being read.
-- `claude-can-speak stop` or `/read-aloud:ccs stop` stops the current reply. It stops only this tool's playback, not other audio.
-- `claude-can-speak off` stops it and turns speech off.
+- `claude-can-speak stop` or `/read-aloud:ccs stop` stops the current reply and forgets its place. It stops only this tool's playback, not other audio.
+- `claude-can-speak off` pauses it, keeping its place, and turns speech off; play resumes it.
 
 ## Speak any text
 

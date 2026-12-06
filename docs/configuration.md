@@ -24,5 +24,9 @@
 All in `~/.config/claude-can-speak`:
 
 - `firehose.enabled`: present means speech is on.
-- `speaking.pid`: the process group of the reply being read.
+- `chats/<session id>/`: each chat's last reply (`reply.txt`, one sentence per line, a blank line between sections), its place (`position`), its transcript path and its title.
+- `speaking.pid` and `speaking.chat`: the process group of the reply being read, and its chat.
+- `focus`: the chat focused in VS Code, and the extension's pid.
+- `last-chat`: the chat you last sent a message in.
+- `playback.lock`: held while a playback command runs.
 - `claude-can-speak.log`: why a reply was silent (speech off, server down, nothing left after cleaning) and any synthesis errors.

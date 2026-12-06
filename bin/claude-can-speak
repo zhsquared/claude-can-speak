@@ -27,6 +27,11 @@ LIBEXEC="$SELF/../lib/claude-can-speak"
 CCS_HOME="${CCS_HOME:-$HOME/.config/claude-can-speak}"
 CONFIG="$CCS_HOME/config.env"
 PIDFILE="$CCS_HOME/speaking.pid"
+SPEAKING_CHAT="$CCS_HOME/speaking.chat"
+CHATS="$CCS_HOME/chats"
+FOCUS="$CCS_HOME/focus"
+LAST_CHAT="$CCS_HOME/last-chat"
+LOG="$CCS_HOME/claude-can-speak.log"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
 CONTAINER="${CCS_CONTAINER:-kokoro}"
 IMAGE="${CCS_IMAGE:-ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0}"
@@ -62,10 +67,14 @@ USAGE
   claude-can-speak <command> [args]
 
 COMMANDS
-  on | off          Turn the firehose (speak every reply) on or off. Default off.
+  on | off          Read each reply as it arrives, or don't. Default off.
   status            Show firehose state, voice, server, and container.
   test [text]       Speak a sample (or the given text) with the current voice.
-  stop              Interrupt any reply currently being spoken.
+  pause             Pause the reply being read.
+  resume [chat]     Resume a chat's reply at the start of its paused sentence.
+  toggle [chat]     Pause if playing, else resume (replays a finished reply).
+  replay [chat]     Read a chat's last reply again from the start.
+  stop              Stop the reply being read and forget its place.
   say <text>        Speak arbitrary text now (always speaks).
   start | up        Start the speech server container (restarts with Docker).
   stop-container    Stop and remove the speech server container.
@@ -73,11 +82,21 @@ COMMANDS
   voices            List known Kokoro voices.
   help | --help     This text.
 
+  A chat is a Claude Code session id. Without one, resume, toggle and replay
+  act on the chat focused in VS Code, else the chat whose reply came last.
+
+  For the hooks and the VS Code extension:
+  new-reply <chat> <transcript>   Save a reply (on stdin); read it if focused.
+  typed <chat>                    A message was sent in this chat.
+  focus <tab label> <pid>         A Claude tab got focus in VS Code.
+  state                           key=value lines for the status bar.
+
 PLUGIN
-  The read-aloud plugin's Stop hook speaks every finished reply while the
-  firehose is on. The switch is ~/.config/claude-can-speak/firehose.enabled,
-  separate from Claude Code's /voice dictation. Sending the next message stops
-  the voice. Inside Claude Code: /read-aloud:ccs status|on|off|stop.
+  The read-aloud plugin's Stop hook saves every finished reply and, while
+  speech is on, reads it, unless VS Code has another chat focused. The switch
+  is ~/.config/claude-can-speak/firehose.enabled, separate from Claude Code's
+  /voice dictation. Sending the next message stops the voice. Inside Claude
+  Code: /read-aloud:ccs status|on|off|stop.
 
 DISCLAIMER
   Provided AS IS, with NO WARRANTY. You accept all risk. See the project
@@ -105,18 +124,282 @@ cmd_stop_container() {
     || echo "no container to remove"
 }
 
-cmd_stop() {
-  # Interrupt current playback. Mirrors stop_current() in the hook.
-  local pid stopped=0
-  if [ -f "$PIDFILE" ]; then
-    pid="$(cat "$PIDFILE" 2>/dev/null)"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
-      stopped=1
-    fi
-    rm -f "$PIDFILE" 2>/dev/null || true
+# Each chat (Claude Code session) keeps its last reply in chats/<id>/:
+# reply.txt, position (its place, counted from 0), transcript (the path of its
+# transcript) and title (cached from the transcript). One reply plays at a
+# time: speaking.pid is the worker, speaking.chat its chat.
+
+valid_chat() {
+  case "$1" in ''|*[!A-Za-z0-9_-]*) die "not a chat id: '$1'" ;; esac
+}
+
+# Playing while the recorded worker lives; paused while a chat keeps a position
+# with no worker; stopped with neither.
+is_playing() {
+  local pid
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+playing_chat() {
+  is_playing && cat "$SPEAKING_CHAT" 2>/dev/null
+}
+
+# Playback commands run one at a time, so a double click can't start two
+# workers. The lock is released when the command exits.
+lock_playback() {
+  exec 9>"$CCS_HOME/playback.lock"
+  flock 9
+}
+
+sentence_count() { # chat
+  local n
+  n="$(grep -c . "$CHATS/$1/reply.txt" 2>/dev/null)"
+  echo "${n:-0}"
+}
+
+saved_position() { # chat
+  local pos
+  pos="$(cat "$CHATS/$1/position" 2>/dev/null)"
+  case "$pos" in ''|*[!0-9]*) pos=0 ;; esac
+  echo "$pos"
+}
+
+forget_position() { # chat
+  [ -n "$1" ] && rm -f "${CHATS:?}/${1:?}/position"
+}
+
+# Prints the focused chat and succeeds while the VS Code window that wrote the
+# focus file is open. The chat is empty while that window knows none.
+focus_live() {
+  local chat pid
+  [ -f "$FOCUS" ] || return 1
+  { read -r chat && read -r pid; } <"$FOCUS" || return 1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  printf '%s' "$chat"
+}
+
+write_focus() { # chat pid
+  printf '%s\n%s\n' "$1" "$2" >"$FOCUS.tmp" && mv -f "$FOCUS.tmp" "$FOCUS"
+}
+
+# The chat among those given (all chats if none) whose reply came last.
+newest_chat() {
+  local dir id best=""
+  if [ "$#" -eq 0 ]; then
+    for dir in "$CHATS"/*/; do
+      [ -d "$dir" ] && set -- "$@" "$(basename "$dir")"
+    done
   fi
-  [ "$stopped" = 1 ] && echo "stopped playback" || echo "nothing playing"
+  for id in "$@"; do
+    [ -f "$CHATS/$id/reply.txt" ] || continue
+    if [ -z "$best" ] || [ "$CHATS/$id/reply.txt" -nt "$CHATS/$best/reply.txt" ]; then
+      best="$id"
+    fi
+  done
+  printf '%s' "$best"
+}
+
+# The chat that play and replay act on: the one focused in VS Code, else the
+# one whose reply came last.
+target_chat() {
+  local chat
+  if chat="$(focus_live)" && [ -n "$chat" ]; then printf '%s' "$chat"; else newest_chat; fi
+}
+
+# The chat's title as its VS Code tab shows it: its last rename, else the last
+# title Claude Code generated. Cached until the transcript changes.
+chat_title() { # chat
+  local dir="$CHATS/$1" transcript
+  transcript="$(cat "$dir/transcript" 2>/dev/null)"
+  if [ -f "$transcript" ] && ! [ "$dir/title" -nt "$transcript" ]; then
+    grep -E '"type":"(custom|ai)-title"' "$transcript" 2>/dev/null | jq -rs '
+      (map(select(.type == "custom-title")) | last | .customTitle)
+      // (map(select(.type == "ai-title")) | last | .aiTitle) // ""' \
+      >"$dir/title.tmp" 2>/dev/null && mv -f "$dir/title.tmp" "$dir/title"
+  fi
+  cat "$dir/title" 2>/dev/null
+}
+
+squash_spaces() {
+  local s
+  s="$(printf '%s' "$1" | tr -s '[:space:]' ' ')"
+  s="${s# }"
+  printf '%s' "${s% }"
+}
+
+# A tab shows a title longer than 25 characters as its first 24 and "…".
+label_matches() { # label title
+  local label="$1" title="$2"
+  [ -n "$title" ] || return 1
+  if [ "${label%…}" != "$label" ]; then
+    [[ "$title" == "${label%…}"* ]]
+  else
+    [ "$label" = "$title" ]
+  fi
+}
+
+# Ends the worker's process group (synthesis and player); the position stays.
+end_worker() {
+  local pid
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+  fi
+  rm -f "$PIDFILE" 2>/dev/null || true
+}
+
+# Reads a chat's reply aloud from sentence $2 in a detached worker. A
+# background job of a script is not a group leader, so setsid makes it one
+# without forking, and $! is both its pid and its process-group id. The worker
+# must not inherit the lock's fd 9, or it would hold the lock until it ends.
+play_from() { # chat sentence
+  local chat="$1" start="$2" n
+  [ -n "$chat" ] || die "no reply to read yet"
+  n="$(sentence_count "$chat")"
+  [ "$n" -gt 0 ] || die "no reply to read yet in this chat"
+  [ "$start" -lt "$n" ] || start=0
+  command -v pw-play >/dev/null 2>&1 || die "no audio player (pw-play)"
+  printf '%s' "$start" >"$CHATS/$chat/position"
+  CCS_HOME="$CCS_HOME" LOG="$LOG" PIDFILE="$PIDFILE" \
+    REPLY="$CHATS/$chat/reply.txt" POSFILE="$CHATS/$chat/position" \
+    CCS_URL="$CCS_URL" VOICE="$VOICE" SPEED="$SPEED" \
+    setsid bash "$LIBEXEC/speak-worker.sh" "$start" </dev/null >/dev/null 2>&1 9>&- &
+  printf '%s' "$!" >"$PIDFILE"
+  printf '%s\n' "$chat" >"$SPEAKING_CHAT"
+  echo "playing from sentence $((start + 1)) of $n"
+}
+
+pause_now() {
+  local chat
+  chat="$(playing_chat)"
+  end_worker
+  echo "paused at sentence $(($(saved_position "$chat") + 1)) of $(sentence_count "$chat")"
+}
+
+chat_arg() { # [chat]: the given chat, else the target chat
+  if [ -n "${1:-}" ]; then valid_chat "$1"; printf '%s' "$1"; else target_chat; fi
+}
+
+cmd_pause() {
+  lock_playback
+  if is_playing; then pause_now; else echo "nothing playing"; fi
+}
+
+cmd_resume() {
+  local chat
+  chat="$(chat_arg "${1:-}")" || exit 1
+  lock_playback
+  if is_playing; then echo "already playing"; else play_from "$chat" "$(saved_position "$chat")"; fi
+}
+
+cmd_toggle() {
+  local chat
+  chat="$(chat_arg "${1:-}")" || exit 1
+  lock_playback
+  if is_playing; then pause_now; else play_from "$chat" "$(saved_position "$chat")"; fi
+}
+
+cmd_replay() {
+  local chat
+  chat="$(chat_arg "${1:-}")" || exit 1
+  lock_playback
+  end_worker
+  play_from "$chat" 0
+}
+
+cmd_stop() {
+  local chat
+  lock_playback
+  if is_playing; then
+    chat="$(cat "$SPEAKING_CHAT" 2>/dev/null)"
+    end_worker
+    forget_position "$chat"
+    echo "stopped playback"
+  else
+    forget_position "$(target_chat)"
+    echo "nothing playing"
+  fi
+}
+
+# The Stop hook's entry, with the cleaned reply on stdin. Every reply is saved,
+# so play works while speech is off; it is read at once only while speech is
+# on and no other chat is focused in VS Code.
+cmd_new_reply() { # chat transcript
+  local chat="$1" focus
+  valid_chat "$chat"
+  mkdir -p "$CHATS/$chat"
+  lock_playback
+  [ "$(playing_chat)" = "$chat" ] && end_worker
+  cat >"$CHATS/$chat/reply.txt"
+  printf '%s\n' "${2:-}" >"$CHATS/$chat/transcript"
+  forget_position "$chat"
+  # A chat's folder dates from its last reply. Folders over 30 days old go, so
+  # focus has few titles to check.
+  touch "$CHATS/$chat"
+  find "$CHATS" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
+  if ! [ -f "$ENABLED_FLAG" ]; then echo "saved; speech is off"; return 0; fi
+  if focus="$(focus_live)" && [ -n "$focus" ] && [ "$focus" != "$chat" ]; then
+    echo "saved; another chat is focused"; return 0
+  fi
+  end_worker
+  play_from "$chat" 0
+}
+
+# The UserPromptSubmit hook's entry: you sent a message in this chat, so the
+# voice stops, and while VS Code is open this chat becomes the focused one.
+cmd_typed() { # chat
+  local chat="$1" pid
+  valid_chat "$chat"
+  printf '%s\n' "$chat" >"$LAST_CHAT"
+  if focus_live >/dev/null; then
+    pid="$(sed -n 2p "$FOCUS")"
+    write_focus "$chat" "$pid"
+  fi
+  cmd_stop
+}
+
+# The VS Code extension's entry when a Claude tab gets focus: finds the chat
+# whose title the tab shows. Titles alike, or no match: the chat you last
+# sent a message in.
+cmd_focus() { # tab-label pid
+  local label pid="${2:-}" dir id last chat="" matches=()
+  case "$pid" in ''|*[!0-9]*) die "usage: claude-can-speak focus <tab label> <pid>" ;; esac
+  label="$(squash_spaces "${1:-}")"
+  for dir in "$CHATS"/*/; do
+    [ -d "$dir" ] || continue
+    id="$(basename "$dir")"
+    label_matches "$label" "$(squash_spaces "$(chat_title "$id")")" && matches+=("$id")
+  done
+  last="$(cat "$LAST_CHAT" 2>/dev/null)"
+  if [ "${#matches[@]}" -eq 1 ]; then
+    chat="${matches[0]}"
+  elif [ "${#matches[@]}" -gt 1 ]; then
+    for id in "${matches[@]}"; do [ "$id" = "$last" ] && chat="$id"; done
+    [ -n "$chat" ] || chat="$(newest_chat "${matches[@]}")"
+  else
+    chat="$last"
+  fi
+  write_focus "$chat" "$pid"
+  echo "focused chat: ${chat:-none}"
+}
+
+# For the VS Code extension: key=value lines about the chat a click would act
+# on, the playing one or else the target one. position is 1-based, 0 for none.
+cmd_state() {
+  local chat playing=no
+  if chat="$(playing_chat)"; then playing=yes; else chat="$(target_chat)"; fi
+  echo "speech=$([ -f "$ENABLED_FLAG" ] && echo on || echo off)"
+  echo "playing=$playing"
+  echo "chat=$chat"
+  [ -n "$chat" ] || return 0
+  echo "sentences=$(sentence_count "$chat")"
+  if [ -f "$CHATS/$chat/position" ]; then
+    echo "position=$(($(saved_position "$chat") + 1))"
+  else
+    echo "position=0"
+  fi
+  echo "title=$(chat_title "$chat")"
 }
 
 cmd_say() {
@@ -140,9 +423,29 @@ cmd_status() {
   echo "claude-can-speak $VERSION"
   printf 'firehose     : '
   if [ -f "$ENABLED_FLAG" ]; then
-    echo "ON  (replies spoken; 'claude-can-speak off' to silence)"
+    echo "ON  (replies read as they arrive; 'claude-can-speak off' to stop that)"
   else
-    echo "off (replies silent; 'claude-can-speak on' to enable)"
+    echo "off (replies saved, not read; 'claude-can-speak on' to read them)"
+  fi
+  local chat focus
+  printf 'playback     : '
+  if chat="$(playing_chat)"; then
+    echo "playing sentence $(($(saved_position "$chat") + 1)) of $(sentence_count "$chat")"
+  else
+    chat="$(target_chat)"
+    if [ -n "$chat" ] && [ -f "$CHATS/$chat/position" ]; then
+      echo "paused at sentence $(($(saved_position "$chat") + 1)) of $(sentence_count "$chat") ('claude-can-speak resume')"
+    else
+      echo "stopped"
+    fi
+  fi
+  printf 'chat         : '
+  if [ -z "$chat" ]; then
+    echo "none yet"
+  else
+    focus=""
+    [ "$(focus_live)" = "$chat" ] && focus=" (focused in VS Code)"
+    echo "$(chat_title "$chat" | grep . || echo "$chat")$focus"
   fi
   printf 'voice        : %s (speed %s)\n' "$VOICE" "$SPEED"
   printf 'server       : '
@@ -174,14 +477,14 @@ EOF
 cmd_on() {
   mkdir -p "$CCS_HOME"
   : > "$ENABLED_FLAG"
-  echo "firehose ON: replies will be spoken (needs the read-aloud plugin enabled)."
+  echo "speech ON: replies are read as they arrive (needs the read-aloud plugin enabled)."
 }
 
 cmd_off() {
   rm -f "$ENABLED_FLAG" 2>/dev/null
-  # Also stop anything currently speaking.
-  cmd_stop >/dev/null 2>&1 || true
-  echo "firehose OFF: replies will not be spoken."
+  # A pause, not a stop: play resumes where reading was turned off.
+  cmd_pause >/dev/null 2>&1 || true
+  echo "speech OFF: replies are saved, and read only when you press play."
 }
 
 case "${1:-help}" in
@@ -191,6 +494,14 @@ case "${1:-help}" in
   test)           shift; cmd_test "$@" ;;
   say)            shift; cmd_say "$@" ;;
   stop)           cmd_stop ;;
+  pause)          cmd_pause ;;
+  resume)         cmd_resume "${2:-}" ;;
+  toggle)         cmd_toggle "${2:-}" ;;
+  replay)         cmd_replay "${2:-}" ;;
+  new-reply)      cmd_new_reply "${2:-}" "${3:-}" ;;
+  typed)          cmd_typed "${2:-}" ;;
+  focus)          cmd_focus "${2:-}" "${3:-}" ;;
+  state)          cmd_state ;;
   start|up)       cmd_start ;;
   stop-container) cmd_stop_container ;;
   voice)          shift; cmd_voice "${1:-}" ;;
