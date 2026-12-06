@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Strip markdown and code from a Claude reply so it reads naturally aloud.
 
-Reads text on stdin, writes cleaned text on stdout, one sentence per line, so
-each sentence can be synthesized on its own. Fenced code blocks and tables are
-removed entirely (they are unlistenable); inline code keeps its contents. Bare
-URLs are read as "link" and file paths as their last part.
+Reads text on stdin and writes its sections on stdout: one sentence per line,
+a blank line between sections. A section is a paragraph or a list, and a
+heading belongs to the text under it. Fenced code blocks and tables are removed
+entirely (they are unlistenable); inline code keeps its contents. Bare URLs are
+read as "link" and file paths as their last part.
 """
 import re
 import sys
 
 URL = re.compile(r"<?\bhttps?://[^\s<>]*[^\s<>.,;:!?'\")\]]>?")
 PATH = re.compile(r"(?<![\w./~-])(?:~|\.{1,2})?/?(?:[\w.@+-]+/)+[\w.@+-]*")
+HEADING = re.compile(r"^[ \t]*#{1,6}[ \t]")
+LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]")
 
 
 def last_part(m):
@@ -33,11 +36,8 @@ def end_sentence(m):
     return line + "." if core and core[-1] not in ".!?:;," else line
 
 
-def clean(text):
-    # Remove fenced code blocks and table rows entirely.
-    text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
-    text = re.sub(r"~~~.*?~~~", " ", text, flags=re.DOTALL)
-    text = re.sub(r"^[ \t]*\|.*\|[ \t]*$", " ", text, flags=re.MULTILINE)
+def clean_block(text):
+    """Strip markdown from one block and return its sentences."""
     # Inline code: keep contents, drop backticks.
     text = re.sub(r"`([^`]*)`", r"\1", text)
     # Images / links: keep visible text, drop URL.
@@ -58,11 +58,36 @@ def clean(text):
     text = re.sub(r"(?<!\w)_{1,3}([^_]+)_{1,3}(?!\w)", r"\1", text)
     # Collapse whitespace.
     text = re.sub(r"\s+", " ", text).strip()
-    return "\n".join(re.split(r"(?<=[.!?])\s+", text))
+    return re.split(r"(?<=[.!?])\s+", text) if text else []
+
+
+def clean(text):
+    """Return the reply's sections, each a list of sentences."""
+    # Code blocks and tables go first: a code block may hold blank lines, and
+    # both leave a blank line, so the text around them splits into sections.
+    text = re.sub(r"```.*?```", "\n\n", text, flags=re.DOTALL)
+    text = re.sub(r"~~~.*?~~~", "\n\n", text, flags=re.DOTALL)
+    text = re.sub(r"^[ \t]*\|.*\|[ \t]*$", "", text, flags=re.MULTILINE)
+    sections = []
+    after_heading = after_list = False
+    for block in re.split(r"\n[ \t]*\n", text):
+        sentences = clean_block(block)
+        if not sentences:
+            continue
+        lines = block.strip().splitlines()
+        # A list with blank lines between its items arrives as several blocks.
+        if sections and (after_heading or (after_list and LIST_ITEM.match(lines[0]))):
+            sections[-1] += sentences
+        else:
+            sections.append(sentences)
+        after_heading = all(HEADING.match(line) for line in lines)
+        after_list = any(LIST_ITEM.match(line) for line in lines)
+    return sections
 
 
 def main():
-    sys.stdout.write(clean(sys.stdin.read()))
+    sections = clean(sys.stdin.read())
+    sys.stdout.write("\n\n".join("\n".join(s) for s in sections))
 
 
 if __name__ == "__main__":

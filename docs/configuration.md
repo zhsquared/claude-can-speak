@@ -24,5 +24,8 @@
 All in `~/.config/claude-can-speak`:
 
 - `firehose.enabled`: present means speech is on.
+- `reply.txt`: the last reply's sentences, one per line, a blank line between sections.
 - `speaking.pid`: the process group of the reply being read.
+- `position`: the sentence being read or paused at, counted from 0.
+- `playback.lock`: held while a playback command runs.
 - `claude-can-speak.log`: why a reply was silent (speech off, server down, nothing left after cleaning) and any synthesis errors.

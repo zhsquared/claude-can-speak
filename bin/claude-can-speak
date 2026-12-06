@@ -27,6 +27,9 @@ LIBEXEC="$SELF/../lib/claude-can-speak"
 CCS_HOME="${CCS_HOME:-$HOME/.config/claude-can-speak}"
 CONFIG="$CCS_HOME/config.env"
 PIDFILE="$CCS_HOME/speaking.pid"
+REPLY="$CCS_HOME/reply.txt"
+POSFILE="$CCS_HOME/position"
+LOG="$CCS_HOME/claude-can-speak.log"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
 CONTAINER="${CCS_CONTAINER:-kokoro}"
 IMAGE="${CCS_IMAGE:-ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0}"
@@ -65,7 +68,11 @@ COMMANDS
   on | off          Turn the firehose (speak every reply) on or off. Default off.
   status            Show firehose state, voice, server, and container.
   test [text]       Speak a sample (or the given text) with the current voice.
-  stop              Interrupt any reply currently being spoken.
+  pause             Pause the reply being read.
+  resume            Resume a paused reply at the start of its sentence.
+  toggle            Pause if playing, else resume (replays a finished reply).
+  replay            Read the last reply again from the start.
+  stop              Stop the reply being read and forget its place.
   say <text>        Speak arbitrary text now (always speaks).
   start | up        Start the speech server container (restarts with Docker).
   stop-container    Stop and remove the speech server container.
@@ -105,18 +112,95 @@ cmd_stop_container() {
     || echo "no container to remove"
 }
 
-cmd_stop() {
-  # Interrupt current playback. Mirrors stop_current() in the hook.
-  local pid stopped=0
-  if [ -f "$PIDFILE" ]; then
-    pid="$(cat "$PIDFILE" 2>/dev/null)"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
-      stopped=1
-    fi
-    rm -f "$PIDFILE" 2>/dev/null || true
+# Playing while the recorded worker lives; paused while a position is kept
+# with no worker; stopped with neither.
+is_playing() {
+  local pid
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+# Playback commands run one at a time, so a double click can't start two
+# workers. The lock is released when the command exits.
+lock_playback() {
+  exec 9>"$CCS_HOME/playback.lock"
+  flock 9
+}
+
+sentence_count() {
+  local n
+  n="$(grep -c . "$REPLY" 2>/dev/null)"
+  echo "${n:-0}"
+}
+
+saved_position() {
+  local pos
+  pos="$(cat "$POSFILE" 2>/dev/null)"
+  case "$pos" in ''|*[!0-9]*) pos=0 ;; esac
+  echo "$pos"
+}
+
+# Ends the worker's process group (synthesis and player); the position stays.
+end_worker() {
+  local pid
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
   fi
-  [ "$stopped" = 1 ] && echo "stopped playback" || echo "nothing playing"
+  rm -f "$PIDFILE" 2>/dev/null || true
+}
+
+# Reads reply.txt aloud from sentence $1 in a detached worker. A background
+# job of a script is not a group leader, so setsid makes it one without
+# forking, and $! is both its pid and its process-group id. The worker must
+# not inherit the lock's fd 9, or it would hold the lock until it finishes.
+play_from() {
+  local n start="$1"
+  n="$(sentence_count)"
+  [ "$n" -gt 0 ] || die "no reply to read yet"
+  [ "$start" -lt "$n" ] || start=0
+  command -v pw-play >/dev/null 2>&1 || die "no audio player (pw-play)"
+  printf '%s' "$start" >"$POSFILE"
+  CCS_HOME="$CCS_HOME" LOG="$LOG" PIDFILE="$PIDFILE" REPLY="$REPLY" \
+    POSFILE="$POSFILE" CCS_URL="$CCS_URL" VOICE="$VOICE" SPEED="$SPEED" \
+    setsid bash "$LIBEXEC/speak-worker.sh" "$start" </dev/null >/dev/null 2>&1 9>&- &
+  printf '%s' "$!" >"$PIDFILE"
+  echo "playing from sentence $((start + 1)) of $n"
+}
+
+pause_now() {
+  end_worker
+  echo "paused at sentence $(($(saved_position) + 1)) of $(sentence_count)"
+}
+
+cmd_pause() {
+  lock_playback
+  if is_playing; then pause_now; else echo "nothing playing"; fi
+}
+
+cmd_resume() {
+  lock_playback
+  if is_playing; then echo "already playing"; else play_from "$(saved_position)"; fi
+}
+
+cmd_toggle() {
+  lock_playback
+  if is_playing; then pause_now; else play_from "$(saved_position)"; fi
+}
+
+cmd_replay() {
+  lock_playback
+  end_worker
+  play_from 0
+}
+
+cmd_stop() {
+  lock_playback
+  local was_playing=0
+  is_playing && was_playing=1
+  end_worker
+  rm -f "$POSFILE" 2>/dev/null || true
+  [ "$was_playing" = 1 ] && echo "stopped playback" || echo "nothing playing"
 }
 
 cmd_say() {
@@ -143,6 +227,14 @@ cmd_status() {
     echo "ON  (replies spoken; 'claude-can-speak off' to silence)"
   else
     echo "off (replies silent; 'claude-can-speak on' to enable)"
+  fi
+  printf 'playback     : '
+  if is_playing; then
+    echo "playing sentence $(($(saved_position) + 1)) of $(sentence_count)"
+  elif [ -f "$POSFILE" ]; then
+    echo "paused at sentence $(($(saved_position) + 1)) of $(sentence_count) ('claude-can-speak resume')"
+  else
+    echo "stopped"
   fi
   printf 'voice        : %s (speed %s)\n' "$VOICE" "$SPEED"
   printf 'server       : '
@@ -191,6 +283,10 @@ case "${1:-help}" in
   test)           shift; cmd_test "$@" ;;
   say)            shift; cmd_say "$@" ;;
   stop)           cmd_stop ;;
+  pause)          cmd_pause ;;
+  resume)         cmd_resume ;;
+  toggle)         cmd_toggle ;;
+  replay)         cmd_replay ;;
   start|up)       cmd_start ;;
   stop-container) cmd_stop_container ;;
   voice)          shift; cmd_voice "${1:-}" ;;

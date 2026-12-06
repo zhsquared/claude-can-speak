@@ -1,42 +1,44 @@
 #!/usr/bin/env bash
-# claude-can-speak speak worker. Launched detached (setsid) by tts-speak.sh as
-# a new session leader, so $$ is this worker's process-group id. It records that
-# pid IMMEDIATELY - before the multi-second synthesis - so an interrupt issued
-# at any point (during synth or during playback) kills the whole group via
-# `kill -TERM -$pid`. Cleaned text arrives on stdin; config via the environment.
+# claude-can-speak speak worker: reads reply.txt aloud from sentence $1
+# (counted from 0). `claude-can-speak` starts it detached with setsid and
+# records its pid, which is also its process-group id, so pause and stop end
+# the whole group (synthesis and player) with `kill -TERM -$pid`. Config
+# arrives through the environment.
 set -uo pipefail
 
 : "${CCS_HOME:=$HOME/.config/claude-can-speak}"
 : "${LOG:=$CCS_HOME/claude-can-speak.log}"
 : "${PIDFILE:=$CCS_HOME/speaking.pid}"
+: "${REPLY:=$CCS_HOME/reply.txt}"
+: "${POSFILE:=$CCS_HOME/position}"
 : "${CCS_URL:=http://127.0.0.1:8880}"
 : "${VOICE:=af_heart}"
 : "${SPEED:=1.0}"
+START="${1:-0}"
 
 log() { printf '%s %s\n' "$(date -Is)" "$*" >>"$LOG" 2>/dev/null || true; }
 
-# Record our group id up front so we are interruptible during synthesis.
-printf '%s' "$$" >"$PIDFILE" 2>/dev/null || true
-# If we are signalled, drop the pidfile on the way out.
-trap 'rm -f "$PIDFILE" 2>/dev/null; exit 0' TERM INT
+# Removes the pidfile (and any files named) only while it names this worker:
+# a newer worker may have replaced it.
+release() {
+  [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE" "$@" 2>/dev/null
+}
+# Signalled by pause or stop: the position stays for resume.
+trap 'release; exit 0' TERM INT
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-CLEAN="$(cat)"
-[ -n "$CLEAN" ] || { rm -f "$PIDFILE" 2>/dev/null; exit 0; }
-
 if ! curl -sf --max-time 2 "$CCS_URL/health" >/dev/null 2>&1; then
   log "server not reachable at $CCS_URL; silent"
-  rm -f "$PIDFILE" 2>/dev/null
+  release
   exit 0
 fi
 
-printf '%s\n' "$CLEAN" \
-  | python3 "$SELF_DIR/stream.py" "$CCS_URL" "$VOICE" "$SPEED" 2>>"$LOG" \
+python3 "$SELF_DIR/stream.py" "$CCS_URL" "$VOICE" "$SPEED" "$START" "$POSFILE" \
+    <"$REPLY" 2>>"$LOG" \
   | pw-play --rate 24000 --channels 1 --format s16 - >/dev/null 2>&1 \
   || log "speech failed (voice=$VOICE, server=$CCS_URL)"
 
-# Clear the pidfile only if it still points at us (a newer reply may have
-# replaced it while we were speaking).
-[ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE" 2>/dev/null
+# Read to the end: the next play starts from the top.
+release "$POSFILE"
 exit 0
