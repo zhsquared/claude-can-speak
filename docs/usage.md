@@ -34,7 +34,7 @@ Each chat keeps its own last reply and its own paused place, and one reply plays
 - Send your next message: the voice stops as soon as you submit it.
 - A new reply replaces the one still being read.
 - `claude-can-speak stop` or `/read-aloud:ccs stop` stops the current reply and forgets its place. It stops only this tool's playback, not other audio.
-- `claude-can-speak off` stops it and turns speech off.
+- `claude-can-speak off` pauses it, keeping its place, and turns speech off; play resumes it.
 
 ## Speak any text
 

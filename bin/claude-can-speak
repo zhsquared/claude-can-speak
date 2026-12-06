@@ -482,8 +482,8 @@ cmd_on() {
 
 cmd_off() {
   rm -f "$ENABLED_FLAG" 2>/dev/null
-  # Also stop anything currently speaking.
-  cmd_stop >/dev/null 2>&1 || true
+  # A pause, not a stop: play resumes where reading was turned off.
+  cmd_pause >/dev/null 2>&1 || true
   echo "speech OFF: replies are saved, and read only when you press play."
 }
 
