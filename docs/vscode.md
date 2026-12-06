@@ -1,11 +1,17 @@
 # VS Code controls
 
-A VS Code extension in `vscode/` adds two items at the right of the status bar:
+A VS Code extension in `vscode/` adds these items at the right of the status bar, left to right:
 
 - A speaker icon, crossed out when off: reading replies on or off. Click to switch; the same as `claude-can-speak on` and `off`. Turning off pauses the reply being read; play resumes it.
-- A play or pause icon: pauses the reply being read, or plays the focused chat's last reply from its paused place. The same as `claude-can-speak toggle`. The tooltip names the chat and the sentence.
+- `<`: back a section (`claude-can-speak back`).
+- A play or pause icon: pauses the reply being read, or plays the focused chat's last reply from its paused place (`claude-can-speak toggle`). The tooltip names the chat, the section and the sentence.
+- `>`: next section (`claude-can-speak next`).
+- A section counter such as "3/7": click for a list of the sections by their first sentence, and pick one to play it (`claude-can-speak section <n>`). The tooltip shows the section's first sentence.
+- The speed, such as "1.25×": click for faster or slower by 0.1, or 1.0, 1.25, 1.5, 1.75 or 2.0 (`claude-can-speak speed <x>`).
 
-The Command Palette (Ctrl+Shift+P) has both as `Read Aloud: Turn Reading Replies On or Off` and `Read Aloud: Play or Pause`. To bind keys to them, open Keyboard Shortcuts (Ctrl+K Ctrl+S) or edit the file directly: `code ~/.config/Code/User/keybindings.json`.
+Back, next and the counter show only while the chat has a reply. Back, next and a picked section start playing, also from a pause.
+
+The Command Palette (Ctrl+Shift+P) has every control under `Read Aloud:`, plus `Speed Up by 0.1` and `Slow Down by 0.1`. To bind keys to them, open Keyboard Shortcuts (Ctrl+K Ctrl+S) or edit the file directly: `code ~/.config/Code/User/keybindings.json`.
 
 ## Several chats
 
@@ -18,7 +24,7 @@ The extension needs the plugin's CLI at `~/.local/bin/claude-can-speak` (see [In
 ```sh
 cd vscode
 npx --yes @vscode/vsce package
-code --install-extension read-aloud-0.1.0.vsix
+code --install-extension read-aloud-0.2.0.vsix
 ```
 
 After a change, package and install again, then run `Developer: Reload Window` from the Command Palette (Ctrl+Shift+P).

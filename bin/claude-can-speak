@@ -74,16 +74,23 @@ COMMANDS
   resume [chat]     Resume a chat's reply at the start of its paused sentence.
   toggle [chat]     Pause if playing, else resume (replays a finished reply).
   replay [chat]     Read a chat's last reply again from the start.
+  back              Go to the start of the section, or the one before.
+  next              Go to the next section.
+  section <n>       Play section n (counted from 1).
+  sections          List the sections by their first sentence.
   stop              Stop the reply being read and forget its place.
   say <text>        Speak arbitrary text now (always speaks).
   start | up        Start the speech server container (restarts with Docker).
   stop-container    Stop and remove the speech server container.
   voice <name>      Set the default voice (e.g. af_heart, af_bella).
+  speed [x]         Show or set the speed (0.25 to 4); +0.1 or -0.1 steps it.
   voices            List known Kokoro voices.
   help | --help     This text.
 
   A chat is a Claude Code session id. Without one, resume, toggle and replay
   act on the chat focused in VS Code, else the chat whose reply came last.
+  back, next and section act on the reply playing, else on that chat. A
+  section is a paragraph or a list; a heading belongs to the text under it.
 
   For the hooks and the VS Code extension:
   new-reply <chat> <transcript>   Save a reply (on stdin); read it if focused.
@@ -322,6 +329,87 @@ cmd_stop() {
   fi
 }
 
+# The chat a click acts on and the status bar shows: the playing one, else the
+# target one.
+shown_chat() {
+  playing_chat || target_chat
+}
+
+# The first sentence (counted from 0) of each section of a chat's reply, one
+# per line. Sections are separated by a blank line in reply.txt.
+section_starts() { # chat
+  awk 'NF { if (n == 0 || gap) print n + 0; n++; gap = 0; next } { gap = 1 }' \
+    "$CHATS/$1/reply.txt" 2>/dev/null
+}
+
+section_count() { # chat
+  section_starts "$1" | wc -l
+}
+
+# The section (counted from 0) that holds sentence $2.
+section_of() { # chat sentence
+  section_starts "$1" | awk -v p="$2" '$1 <= p { s = NR - 1 } END { print s + 0 }'
+}
+
+section_start() { # chat section
+  section_starts "$1" | sed -n "$(($2 + 1))p"
+}
+
+# Back goes to the start of the section being read, or to the one before
+# while that section's first sentence plays. Back and next play from where
+# they land, also while paused.
+cmd_back() {
+  local chat pos sec start
+  lock_playback
+  chat="$(shown_chat)"
+  [ -n "$chat" ] || die "no reply to read yet"
+  pos="$(saved_position "$chat")"
+  sec="$(section_of "$chat" "$pos")"
+  start="$(section_start "$chat" "$sec")"
+  if [ "$pos" = "$start" ] && [ "$sec" -gt 0 ]; then
+    start="$(section_start "$chat" $((sec - 1)))"
+  fi
+  end_worker
+  play_from "$chat" "${start:-0}"
+}
+
+cmd_next() {
+  local chat sec
+  lock_playback
+  chat="$(shown_chat)"
+  [ -n "$chat" ] || die "no reply to read yet"
+  sec="$(section_of "$chat" "$(saved_position "$chat")")"
+  if [ $((sec + 1)) -ge "$(section_count "$chat")" ]; then
+    echo "already in the last section"
+    return 0
+  fi
+  end_worker
+  play_from "$chat" "$(section_start "$chat" $((sec + 1)))"
+}
+
+cmd_section() { # n, counted from 1
+  local chat n="${1:-}" count
+  lock_playback
+  chat="$(shown_chat)"
+  [ -n "$chat" ] || die "no reply to read yet"
+  count="$(section_count "$chat")"
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if [ "$n" -lt 1 ] || [ "$n" -gt "$count" ]; then
+    die "pick a section from 1 to $count"
+  fi
+  end_worker
+  play_from "$chat" "$(section_start "$chat" $((n - 1)))"
+}
+
+# Each section's number and first sentence, tab-separated, for a picker.
+cmd_sections() {
+  local chat
+  chat="$(shown_chat)"
+  [ -n "$chat" ] || die "no reply to read yet"
+  awk 'NF { if (k == 0 || gap) print ++k "\t" $0; gap = 0; next } { gap = 1 }' \
+    "$CHATS/$chat/reply.txt"
+}
+
 # The Stop hook's entry, with the cleaned reply on stdin. Every reply is saved,
 # so play works while speech is off; it is read at once only while speech is
 # on and no other chat is focused in VS Code.
@@ -384,21 +472,28 @@ cmd_focus() { # tab-label pid
   echo "focused chat: ${chat:-none}"
 }
 
-# For the VS Code extension: key=value lines about the chat a click would act
-# on, the playing one or else the target one. position is 1-based, 0 for none.
+# For the VS Code extension: key=value lines about the shown chat. position
+# and section count from 1, and are 0 when the chat keeps no place.
 cmd_state() {
-  local chat playing=no
+  local chat playing=no pos sec
   if chat="$(playing_chat)"; then playing=yes; else chat="$(target_chat)"; fi
   echo "speech=$([ -f "$ENABLED_FLAG" ] && echo on || echo off)"
+  echo "speed=$SPEED"
   echo "playing=$playing"
   echo "chat=$chat"
   [ -n "$chat" ] || return 0
   echo "sentences=$(sentence_count "$chat")"
+  echo "section_count=$(section_count "$chat")"
+  pos="$(saved_position "$chat")"
+  sec="$(section_of "$chat" "$pos")"
   if [ -f "$CHATS/$chat/position" ]; then
-    echo "position=$(($(saved_position "$chat") + 1))"
+    echo "position=$((pos + 1))"
+    echo "section=$((sec + 1))"
   else
     echo "position=0"
+    echo "section=0"
   fi
+  echo "section_text=$(sed '/^$/d' "$CHATS/$chat/reply.txt" | sed -n "$(($(section_start "$chat" "$sec") + 1))p")"
   echo "title=$(chat_title "$chat")"
 }
 
@@ -466,6 +561,27 @@ _set_config() { # key value
 
 cmd_voice() { [ -n "${1:-}" ] || die "usage: claude-can-speak voice <name>"; _set_config VOICE "$1"; echo "voice set to $1"; }
 
+# A speed applies from the next request, and stream.py fetches ahead, so a
+# reply playing restarts its current sentence at the new speed.
+cmd_speed() { # x, or +0.1 / -0.1 from the current speed
+  local want="${1:-}" new chat
+  if [ -z "$want" ]; then echo "$SPEED"; return 0; fi
+  new="$(awk -v cur="$SPEED" -v want="$want" 'BEGIN {
+    if (want !~ /^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)$/) exit 1
+    v = (want ~ /^[+-]/) ? cur + want : want + 0
+    if (v < 0.25 || v > 4) exit 1
+    s = sprintf("%.2f", v); sub(/0$/, "", s); print s }')" \
+    || die "speed must be from 0.25 to 4, or +0.1 or -0.1 from $SPEED"
+  _set_config SPEED "$new"
+  SPEED="$new"
+  lock_playback
+  if chat="$(playing_chat)"; then
+    end_worker
+    play_from "$chat" "$(saved_position "$chat")" >/dev/null
+  fi
+  echo "speed $new"
+}
+
 cmd_voices() {
   cat <<EOF
 kokoro voices (English; af_=US female, am_=US male, bf_/bm_=British):
@@ -498,6 +614,10 @@ case "${1:-help}" in
   resume)         cmd_resume "${2:-}" ;;
   toggle)         cmd_toggle "${2:-}" ;;
   replay)         cmd_replay "${2:-}" ;;
+  back)           cmd_back ;;
+  next)           cmd_next ;;
+  section)        cmd_section "${2:-}" ;;
+  sections)       cmd_sections ;;
   new-reply)      cmd_new_reply "${2:-}" "${3:-}" ;;
   typed)          cmd_typed "${2:-}" ;;
   focus)          cmd_focus "${2:-}" "${3:-}" ;;
@@ -506,6 +626,7 @@ case "${1:-help}" in
   stop-container) cmd_stop_container ;;
   voice)          shift; cmd_voice "${1:-}" ;;
   voices)         cmd_voices ;;
+  speed)          cmd_speed "${2:-}" ;;
   help|-h|--help) cmd_help ;;
   --version|-V)   echo "claude-can-speak $VERSION" ;;
   *)              die "unknown command '$1' (try: claude-can-speak help)" ;;

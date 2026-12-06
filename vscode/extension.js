@@ -10,9 +10,9 @@ const os = require('os');
 const path = require('path');
 
 const CCS_HOME = process.env.CCS_HOME || path.join(os.homedir(), '.config', 'claude-can-speak');
+const SPEEDS = ['1.0', '1.25', '1.5', '1.75', '2.0'];
 
-let power;
-let play;
+const items = {};
 let state = {};
 let cliError;
 let refreshing = false;
@@ -44,11 +44,16 @@ function parseState(text) {
   return s;
 }
 
+function short(text, max = 60) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 function render() {
+  const { power, back, play, next, section, speed } = items;
   if (cliError) {
     power.text = '$(warning) Read Aloud';
     power.tooltip = `${cliError}\nSet readAloud.cliPath to the claude-can-speak CLI.`;
-    play.hide();
+    for (const item of [back, play, next, section, speed]) item.hide();
     return;
   }
   const on = state.speech === 'on';
@@ -57,21 +62,36 @@ function render() {
     ? 'Read aloud is on: replies in the focused chat are read as they arrive. Click to turn off.'
     : 'Read aloud is off: replies are saved, and read when you press play. Click to turn on.';
 
+  speed.text = `${state.speed || '1.0'}×`;
+  speed.tooltip = 'Reading speed. Click to change it.';
+  speed.show();
+
   const title = state.title ? `"${state.title}"` : 'this chat';
   const n = Number(state.sentences || 0);
   const at = Number(state.position || 0);
+  const count = Number(state.section_count || 0);
+  const sec = Number(state.section || 0);
+  const where = `section ${sec} of ${count}, sentence ${at} of ${n}`;
+  const hasReply = Boolean(state.chat) && n > 0;
+  for (const item of [back, next, section]) {
+    if (hasReply) item.show();
+    else item.hide();
+  }
+  section.text = `$(list-flat) ${sec || 1}/${count}`;
+  section.tooltip = `Section ${sec || 1} of ${count}: "${short(state.section_text || '')}". Click to pick a section.`;
+
   if (state.playing === 'yes') {
     play.text = '$(debug-pause)';
-    play.tooltip = `Reading ${title}, sentence ${at} of ${n}. Click to pause.`;
-  } else if (!state.chat || n === 0) {
+    play.tooltip = `Reading ${title}, ${where}. Click to pause.`;
+  } else if (!hasReply) {
     play.text = '$(play)';
     play.tooltip = 'No reply to read yet in this chat.';
   } else if (at > 0) {
     play.text = '$(play)';
-    play.tooltip = `Paused: ${title} at sentence ${at} of ${n}. Click to resume.`;
+    play.tooltip = `Paused: ${title} at ${where}. Click to resume.`;
   } else {
     play.text = '$(play)';
-    play.tooltip = `Play the last reply in ${title} (${n} sentences).`;
+    play.tooltip = `Play the last reply in ${title} (${count} sections).`;
   }
   play.show();
 }
@@ -134,22 +154,80 @@ async function command(...args) {
   refresh();
 }
 
+async function pickSection() {
+  let out;
+  try {
+    out = await run('sections');
+  } catch (e) {
+    vscode.window.showWarningMessage(`Read Aloud: ${e.message.replace(/^claude-can-speak: /, '')}`);
+    return;
+  }
+  const current = Number(state.section || 0);
+  const choices = out.split('\n').filter(Boolean).map((line) => {
+    const tab = line.indexOf('\t');
+    const n = line.slice(0, tab);
+    return {
+      label: line.slice(tab + 1),
+      description: Number(n) === current ? `section ${n}, current` : `section ${n}`,
+      n,
+    };
+  });
+  const pick = await vscode.window.showQuickPick(choices, {
+    placeHolder: 'Play from a section',
+    matchOnDescription: true,
+  });
+  if (pick) command('section', pick.n);
+}
+
+async function pickSpeed() {
+  const choices = [
+    { label: '$(add) Faster', description: '+0.1', value: '+0.1' },
+    { label: '$(remove) Slower', description: '-0.1', value: '-0.1' },
+    { label: '', kind: vscode.QuickPickItemKind.Separator },
+    ...SPEEDS.map((v) => ({
+      label: `${v}×`,
+      description: v === state.speed ? 'current' : '',
+      value: v,
+    })),
+  ];
+  const pick = await vscode.window.showQuickPick(choices, {
+    placeHolder: `Reading speed: ${state.speed || '1.0'}×`,
+  });
+  if (pick) command('speed', pick.value);
+}
+
+function statusItem(id, name, priority, commandId) {
+  const item = vscode.window.createStatusBarItem(id, vscode.StatusBarAlignment.Right, priority);
+  item.name = name;
+  item.command = commandId;
+  return item;
+}
+
 function activate(context) {
-  power = vscode.window.createStatusBarItem('readAloud.power', vscode.StatusBarAlignment.Right, 101);
-  power.name = 'Read Aloud: On or Off';
-  power.command = 'readAloud.toggleSpeech';
-  play = vscode.window.createStatusBarItem('readAloud.play', vscode.StatusBarAlignment.Right, 100);
-  play.name = 'Read Aloud: Play or Pause';
-  play.command = 'readAloud.playPause';
-  power.text = '$(mute)';
-  power.show();
+  items.power = statusItem('readAloud.power', 'Read Aloud: On or Off', 106, 'readAloud.toggleSpeech');
+  items.back = statusItem('readAloud.back', 'Read Aloud: Back a Section', 105, 'readAloud.back');
+  items.play = statusItem('readAloud.play', 'Read Aloud: Play or Pause', 104, 'readAloud.playPause');
+  items.next = statusItem('readAloud.next', 'Read Aloud: Next Section', 103, 'readAloud.next');
+  items.section = statusItem('readAloud.section', 'Read Aloud: Section', 102, 'readAloud.pickSection');
+  items.speed = statusItem('readAloud.speed', 'Read Aloud: Speed', 101, 'readAloud.pickSpeed');
+  items.back.text = '$(chevron-left)';
+  items.back.tooltip = 'Back a section. Click again at the start of a section for the one before.';
+  items.next.text = '$(chevron-right)';
+  items.next.tooltip = 'Next section.';
+  items.power.text = '$(mute)';
+  items.power.show();
 
   context.subscriptions.push(
-    power,
-    play,
+    ...Object.values(items),
     vscode.commands.registerCommand('readAloud.toggleSpeech',
       () => command(state.speech === 'on' ? 'off' : 'on')),
     vscode.commands.registerCommand('readAloud.playPause', () => command('toggle')),
+    vscode.commands.registerCommand('readAloud.back', () => command('back')),
+    vscode.commands.registerCommand('readAloud.next', () => command('next')),
+    vscode.commands.registerCommand('readAloud.pickSection', pickSection),
+    vscode.commands.registerCommand('readAloud.pickSpeed', pickSpeed),
+    vscode.commands.registerCommand('readAloud.faster', () => command('speed', '+0.1')),
+    vscode.commands.registerCommand('readAloud.slower', () => command('speed', '-0.1')),
     vscode.window.tabGroups.onDidChangeTabs(reportFocus),
     vscode.window.tabGroups.onDidChangeTabGroups(reportFocus),
     vscode.window.onDidChangeWindowState((e) => {
@@ -163,8 +241,8 @@ function activate(context) {
     { dispose: () => clearTimeout(timer) },
   );
 
-  // The top folder holds speaking.pid, focus and the on/off switch, so a
-  // change there is worth a refresh at once.
+  // The top folder holds speaking.pid, focus, config.env and the on/off
+  // switch, so a change there is worth a refresh at once.
   try {
     fs.mkdirSync(CCS_HOME, { recursive: true });
     let pending;
