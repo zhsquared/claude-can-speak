@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # claude-can-speak: speech-out for Claude Code (deliberate skill + optional firehose).
 #
-# This CLI manages the TTS container and the playback lifecycle. The speaking
-# itself is driven by a Stop hook (tts-speak.sh); this command is for setup,
-# testing, picking a voice, and interrupting playback.
+# This CLI manages the speech server container and the playback lifecycle. The
+# speaking itself is driven by a Stop hook (tts-speak.sh); this command is for
+# setup, testing, picking a voice, and interrupting playback.
 #
 # Provided AS IS, with NO WARRANTY of any kind. The author is not liable for
 # any damage or loss arising from its use. By using it you accept all risk.
@@ -22,34 +22,32 @@ while [ -h "$SOURCE" ]; do
 done
 SELF="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 LIBEXEC="$SELF/../lib/claude-can-speak"
-[ -f "$LIBEXEC/tts-speak.sh" ] || LIBEXEC="$SELF/../lib/claude-can-speak"
 
 CCS_HOME="${CCS_HOME:-$HOME/.config/claude-can-speak}"
 CONFIG="$CCS_HOME/config.env"
 PIDFILE="$CCS_HOME/speaking.pid"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
-CONTAINER="${CCS_CONTAINER:-ccs-tts}"
-IMAGE="${CCS_IMAGE:-claude-can-speak:latest}"
-MODELS_DIR="${CCS_MODELS_DIR:-$HOME/.cache/claude-can-speak/models}"
+CONTAINER="${CCS_CONTAINER:-kokoro}"
+IMAGE="${CCS_IMAGE:-ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0}"
 SETTINGS_JSON="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
 
 mkdir -p "$CCS_HOME" 2>/dev/null || true
 
 # Defaults; config.env overrides. (MAX_CHARS is a hook-only concern; the CLI's
 # explicit say/test never truncate, so it is not set here.)
-ENGINE="kokoro"; VOICE="af_heart"; LANG="en-us"; SPEED="1.0"
+CCS_URL="${CCS_URL:-http://127.0.0.1:8880}"; VOICE="af_heart"; SPEED="1.0"
 # shellcheck source=/dev/null
 [ -f "$CONFIG" ] && . "$CONFIG"
 
 die() { echo "claude-can-speak: $*" >&2; exit 1; }
 
-# Docker is a runtime requirement (the TTS engines run in a container so they do
-# not touch the host Python env). Check for it with a clear, actionable error.
+# Docker runs the speech server (Kokoro-FastAPI). Check for it with a clear,
+# actionable error.
 require_docker() {
   command -v docker >/dev/null 2>&1 || die \
 "Docker is required but was not found.
-  claude-can-speak runs the TTS engines in a container so they never touch your
-  host. Install Docker, then retry:
+  claude-can-speak runs its speech server, Kokoro-FastAPI, in a container.
+  Install Docker, then retry:
     https://docs.docker.com/get-docker/"
   docker info >/dev/null 2>&1 || die \
 "Docker is installed but the daemon is not reachable.
@@ -65,24 +63,22 @@ USAGE
   claude-can-speak <command> [args]
 
 COMMANDS
-  setup             One-shot install: Docker check, build, skill, hook.
+  setup             One-shot install: Docker check, server, skill, hook.
   on | off          Turn the firehose (speak every reply) on or off. Default off.
-  status            Show firehose state, container, config, and model cache.
+  status            Show firehose state, voice, server, and container.
   test [text]       Speak a sample (or the given text) with the current voice.
   stop              Interrupt any reply currently being spoken.
   say <text>        Speak arbitrary text now (always speaks; used by the skill).
-  start | up        Start the persistent TTS container.
-  stop-container    Stop and remove the TTS container.
+  start | up        Start the speech server container (restarts with Docker).
+  stop-container    Stop and remove the speech server container.
   voice <name>      Set the default voice (e.g. af_heart, af_bella).
-  engine <name>     Set the engine: kokoro (English) or piper (multilingual).
-  voices            List known voices for the current engine.
+  voices            List known Kokoro voices.
   install-hooks     Register the Stop + interrupt hooks in settings.json.
   remove-hooks      Remove this project's hooks from settings.json.
   install-skill     Install the 'speak' skill into ~/.claude/skills.
   install-command   Install the '/ccs' slash command into ~/.claude/commands.
   remove-command    Remove the '/ccs' slash command.
   skill on|off      Enable/disable the 'speak' skill (settings skillOverrides).
-  build             Build the TTS container image locally.
   help | --help     This text.
 
 TWO MODES
@@ -108,28 +104,19 @@ DISCLAIMER
 EOF
 }
 
-ensure_image() {
-  docker image inspect "$IMAGE" >/dev/null 2>&1
-}
-
-cmd_build() {
-  require_docker
-  local ctx="$SELF/../container"
-  [ -f "$ctx/Dockerfile" ] || die "container build context not found ($ctx)"
-  echo "Building $IMAGE from $ctx ..."
-  docker build -t "$IMAGE" "$ctx"
+server_up() {
+  curl -sf --max-time 2 "$CCS_URL/health" >/dev/null 2>&1
 }
 
 cmd_start() {
   require_docker
-  ensure_image || die "image $IMAGE missing; run: claude-can-speak build"
   if docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true; then
     echo "container $CONTAINER already running"; return 0
   fi
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  mkdir -p "$MODELS_DIR"
-  docker run -d --name "$CONTAINER" -v "$MODELS_DIR:/models" "$IMAGE" >/dev/null \
-    && echo "started $CONTAINER (models cache: $MODELS_DIR)"
+  docker run -d --name "$CONTAINER" --restart unless-stopped \
+    -p 127.0.0.1:8880:8880 "$IMAGE" >/dev/null \
+    && echo "started $CONTAINER ($IMAGE); ready at $CCS_URL in a few seconds"
 }
 
 cmd_stop_container() {
@@ -154,36 +141,20 @@ cmd_stop() {
   [ "$stopped" = 1 ] && echo "stopped playback" || echo "nothing playing"
 }
 
-_synth_to() { # text -> wav path on stdout fd
-  ensure_image || die "image $IMAGE missing; run: claude-can-speak build"
-  cmd_start >/dev/null
-  docker exec -i "$CONTAINER" python3 /app/synth.py \
-    --engine "$ENGINE" --voice "$VOICE" --lang "$LANG" --speed "$SPEED"
-}
-
-_player() {
-  for p in pw-play paplay aplay; do
-    command -v "$p" >/dev/null 2>&1 && { echo "$p"; return; }
-  done
-  return 1
-}
-
 cmd_say() {
   local text="$*"
   [ -n "$text" ] || die "usage: claude-can-speak say <text>"
-  local player; player="$(_player)" || die "no audio player (pw-play/paplay/aplay)"
-  local wav; wav="$(mktemp --suffix=.wav)"
-  if printf '%s' "$text" | _synth_to >"$wav" && [ -s "$wav" ]; then
-    "$player" "$wav"
-  else
-    rm -f "$wav"; die "synthesis failed"
-  fi
-  rm -f "$wav"
+  command -v pw-play >/dev/null 2>&1 || die "no audio player (pw-play)"
+  server_up || die "speech server not reachable at $CCS_URL; run: claude-can-speak start"
+  printf '%s' "$text" | python3 "$LIBEXEC/clean.py" 0 \
+    | python3 "$LIBEXEC/stream.py" "$CCS_URL" "$VOICE" "$SPEED" \
+    | pw-play --rate 24000 --channels 1 --format s16 - \
+    || die "speech failed"
 }
 
 cmd_test() {
   local text="${*:-Hi Ramazan. This is Claude Code. Voice output is working, using the $VOICE voice.}"
-  echo "engine=$ENGINE voice=$VOICE lang=$LANG"
+  echo "voice=$VOICE server=$CCS_URL"
   cmd_say "$text"
 }
 
@@ -195,13 +166,12 @@ cmd_status() {
   else
     echo "off (replies silent; 'claude-can-speak on' to enable)"
   fi
-  printf 'engine/voice : %s / %s (%s)\n' "$ENGINE" "$VOICE" "$LANG"
-  printf 'image        : '; ensure_image && echo "$IMAGE present" || echo "$IMAGE MISSING (run: build)"
+  printf 'voice        : %s (speed %s)\n' "$VOICE" "$SPEED"
+  printf 'server       : '
+  server_up && echo "$CCS_URL ready" || echo "$CCS_URL not reachable (run: start)"
   printf 'container    : '
   docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true \
-    && echo "$CONTAINER running" || echo "$CONTAINER not running"
-  printf 'models cache : %s' "$MODELS_DIR"
-  [ -d "$MODELS_DIR" ] && printf ' (%s)\n' "$(du -sh "$MODELS_DIR" 2>/dev/null | cut -f1)" || printf ' (empty)\n'
+    && echo "$CONTAINER running ($IMAGE)" || echo "$CONTAINER not running"
   printf 'hooks        : '
   if [ -f "$SETTINGS_JSON" ] && grep -q 'tts-speak.sh' "$SETTINGS_JSON" 2>/dev/null; then
     echo "registered"; else echo "NOT registered (run: install-hooks)"; fi
@@ -217,29 +187,13 @@ _set_config() { # key value
 }
 
 cmd_voice() { [ -n "${1:-}" ] || die "usage: claude-can-speak voice <name>"; _set_config VOICE "$1"; echo "voice set to $1"; }
-cmd_engine() {
-  case "${1:-}" in
-    kokoro) _set_config ENGINE kokoro; _set_config LANG en-us; echo "engine set to kokoro (English)";;
-    piper)  _set_config ENGINE piper; echo "engine set to piper (multilingual); set a voice with: claude-can-speak voice de_DE-thorsten-high";;
-    *) die "engine must be 'kokoro' or 'piper'";;
-  esac
-}
 
 cmd_voices() {
-  if [ "$ENGINE" = piper ]; then
-    cat <<EOF
-piper voices (multilingual):
-  en_US-amy-medium  en_US-lessac-high  en_US-libritts_r-medium
-  en_US-hfc_female-medium  en_US-kristin-medium  en_GB-jenny_dioco-medium
-  de_DE-thorsten-medium  de_DE-thorsten-high  tr_TR-dfki-medium
-EOF
-  else
-    cat <<EOF
+  cat <<EOF
 kokoro voices (English; af_=US female, am_=US male, bf_/bm_=British):
   af_heart  af_bella  af_nicole  af_aoede  af_kore  af_sarah
   af_nova  af_sky  af_jessica  af_river  am_michael  am_fenrir  am_puck
 EOF
-  fi
 }
 
 cmd_on() {
@@ -255,13 +209,13 @@ cmd_off() {
   echo "firehose OFF: replies will not be spoken."
 }
 
-# One-shot setup: the happy path after `npm install -g`. Docker check, build the
-# image, install the deliberate skill and the firehose hook. Idempotent.
+# One-shot setup: the happy path after `npm install -g`. Docker check, start the
+# server, install the deliberate skill and the firehose hook. Idempotent.
 cmd_setup() {
   echo "claude-can-speak setup"
   require_docker
-  echo "1/3 building the TTS container image (first time pulls deps, ~2 min) ..."
-  cmd_build
+  echo "1/4 starting the speech server ..."
+  cmd_start
   echo "2/4 installing the 'speak' skill ..."
   cmd_install_skill
   echo "3/4 installing the '/ccs' slash command ..."
@@ -357,7 +311,6 @@ case "${1:-help}" in
   start|up)       cmd_start ;;
   stop-container) cmd_stop_container ;;
   voice)          shift; cmd_voice "${1:-}" ;;
-  engine)         shift; cmd_engine "${1:-}" ;;
   voices)         cmd_voices ;;
   install-hooks)  cmd_install_hooks ;;
   remove-hooks)   cmd_remove_hooks ;;
@@ -365,7 +318,6 @@ case "${1:-help}" in
   install-command) cmd_install_command ;;
   remove-command)  cmd_remove_command ;;
   skill)          shift; cmd_skill "${1:-}" ;;
-  build)          cmd_build ;;
   help|-h|--help) cmd_help ;;
   --version|-V)   echo "claude-can-speak $VERSION" ;;
   *)              die "unknown command '$1' (try: claude-can-speak help)" ;;

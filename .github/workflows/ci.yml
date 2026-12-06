@@ -17,17 +17,17 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck
-          shellcheck bin/claude-can-speak lib/claude-can-speak/*.sh container/serve.sh
+          shellcheck bin/claude-can-speak lib/claude-can-speak/*.sh
 
       - name: bash syntax
         run: |
-          for f in bin/claude-can-speak lib/claude-can-speak/*.sh container/serve.sh; do
+          for f in bin/claude-can-speak lib/claude-can-speak/*.sh; do
             bash -n "$f"
           done
 
       - name: python syntax
         run: |
-          python3 -m py_compile container/synth.py lib/claude-can-speak/clean.py
+          python3 -m py_compile lib/claude-can-speak/clean.py lib/claude-can-speak/stream.py
 
       - name: node + package
         uses: actions/setup-node@v4

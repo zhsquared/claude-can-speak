@@ -9,13 +9,8 @@ set -uo pipefail
 : "${CCS_HOME:=$HOME/.config/claude-can-speak}"
 : "${LOG:=$CCS_HOME/claude-can-speak.log}"
 : "${PIDFILE:=$CCS_HOME/speaking.pid}"
-: "${CONTAINER:=ccs-tts}"
-: "${IMAGE:=claude-can-speak:latest}"
-: "${MODELS_DIR:=$HOME/.cache/claude-can-speak/models}"
-: "${PLAYER:=pw-play}"
-: "${ENGINE:=kokoro}"
+: "${CCS_URL:=http://127.0.0.1:8880}"
 : "${VOICE:=af_heart}"
-: "${CCS_LANG:=en-us}"
 : "${SPEED:=1.0}"
 
 log() { printf '%s %s\n' "$(date -Is)" "$*" >>"$LOG" 2>/dev/null || true; }
@@ -25,33 +20,21 @@ printf '%s' "$$" >"$PIDFILE" 2>/dev/null || true
 # If we are signalled, drop the pidfile on the way out.
 trap 'rm -f "$PIDFILE" 2>/dev/null; exit 0' TERM INT
 
-ensure_container() {
-  if docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true; then
-    return 0
-  fi
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || { log "image $IMAGE missing"; return 1; }
-  mkdir -p "$MODELS_DIR" 2>/dev/null || true
-  docker run -d --name "$CONTAINER" -v "$MODELS_DIR:/models" "$IMAGE" >/dev/null 2>&1 \
-    || { log "container start failed"; return 1; }
-  log "started container $CONTAINER"
-}
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 CLEAN="$(cat)"
 [ -n "$CLEAN" ] || { rm -f "$PIDFILE" 2>/dev/null; exit 0; }
 
-ensure_container || { rm -f "$PIDFILE" 2>/dev/null; exit 0; }
-
-wav="$(mktemp --suffix=.wav 2>/dev/null)" || { rm -f "$PIDFILE" 2>/dev/null; exit 0; }
-if printf '%s' "$CLEAN" | docker exec -i "$CONTAINER" \
-      python3 /app/synth.py \
-        --engine "$ENGINE" --voice "$VOICE" --lang "$CCS_LANG" --speed "$SPEED" \
-      >"$wav" 2>>"$LOG" && [ -s "$wav" ]; then
-  "$PLAYER" "$wav" >/dev/null 2>&1
-else
-  log "synthesis produced no audio (engine=$ENGINE voice=$VOICE)"
+if ! curl -sf --max-time 2 "$CCS_URL/health" >/dev/null 2>&1; then
+  log "server not reachable at $CCS_URL; silent"
+  rm -f "$PIDFILE" 2>/dev/null
+  exit 0
 fi
-rm -f "$wav" 2>/dev/null || true
+
+printf '%s\n' "$CLEAN" \
+  | python3 "$SELF_DIR/stream.py" "$CCS_URL" "$VOICE" "$SPEED" 2>>"$LOG" \
+  | pw-play --rate 24000 --channels 1 --format s16 - >/dev/null 2>&1 \
+  || log "speech failed (voice=$VOICE, server=$CCS_URL)"
 
 # Clear the pidfile only if it still points at us (a newer reply may have
 # replaced it while we were speaking).

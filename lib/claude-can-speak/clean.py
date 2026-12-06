@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Strip markdown and code from a Claude reply so it reads naturally aloud.
 
-Reads text on stdin, writes cleaned text on stdout. argv[1] (optional) is the
+Reads text on stdin, writes cleaned text on stdout, one sentence per line, so
+each sentence can be synthesized on its own. argv[1] (optional) is the
 maximum character count; longer text is truncated on a sentence boundary so a
 long reply does not monologue forever. Fenced code blocks are removed entirely
 (they are unlistenable); inline code keeps its contents.
@@ -31,7 +32,7 @@ def clean(text, maxc):
         cut = text[:maxc]
         m = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
         text = cut[: m + 1] if m > maxc * 0.5 else cut
-    return text
+    return "\n".join(re.split(r"(?<=[.!?])\s+", text))
 
 
 def main():
