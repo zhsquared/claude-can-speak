@@ -27,7 +27,7 @@ jobs:
 
       - name: python syntax
         run: |
-          python3 -m py_compile lib/claude-can-speak/clean.py lib/claude-can-speak/stream.py
+          python3 -m py_compile lib/claude-can-speak/clean.py lib/claude-can-speak/stream.py lib/claude-can-speak/mpris.py
 
       - name: plugin json
         run: |

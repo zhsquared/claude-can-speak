@@ -31,6 +31,7 @@ SPEAKING_CHAT="$CCS_HOME/speaking.chat"
 CHATS="$CCS_HOME/chats"
 FOCUS="$CCS_HOME/focus"
 LAST_CHAT="$CCS_HOME/last-chat"
+MPRIS_PID="$CCS_HOME/mpris.pid"
 LOG="$CCS_HOME/claude-can-speak.log"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
 CONTAINER="${CCS_CONTAINER:-kokoro}"
@@ -256,6 +257,17 @@ end_worker() {
   rm -f "$PIDFILE" 2>/dev/null || true
 }
 
+# GNOME's media panel and the media keys reach playback through mpris.py, an
+# MPRIS player that leaves the bus on its own once playback stops.
+start_mpris() {
+  local pid
+  pid="$(cat "$MPRIS_PID" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+  setsid python3 "$LIBEXEC/mpris.py" "$SELF/claude-can-speak" \
+    </dev/null >/dev/null 2>>"$LOG" 9>&- &
+  printf '%s' "$!" >"$MPRIS_PID"
+}
+
 # Reads a chat's reply aloud from sentence $2 in a detached worker. A
 # background job of a script is not a group leader, so setsid makes it one
 # without forking, and $! is both its pid and its process-group id. The worker
@@ -274,6 +286,7 @@ play_from() { # chat sentence
     setsid bash "$LIBEXEC/speak-worker.sh" "$start" </dev/null >/dev/null 2>&1 9>&- &
   printf '%s' "$!" >"$PIDFILE"
   printf '%s\n' "$chat" >"$SPEAKING_CHAT"
+  start_mpris
   echo "playing from sentence $((start + 1)) of $n"
 }
 

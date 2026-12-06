@@ -21,6 +21,7 @@ The CLI owns playback, and the hooks and the VS Code extension call it. The stat
 - `speaking.chat`: the chat being read.
 - `focus`: the chat focused in VS Code, and the pid of the extension that wrote it. It counts only while that process runs.
 - `last-chat`: the chat you last sent a message in.
+- `mpris.pid`: the media keys player, while it runs.
 
 Playing means the recorded worker is alive; paused means a chat keeps `position` with no worker; stopped means neither. `pause` keeps `position`, `stop` deletes it, and the worker deletes it when it reads to the end. Playback commands hold a lock on `playback.lock`, so two clicks at once can't start two workers.
 
@@ -42,6 +43,6 @@ Kokoro-FastAPI, image `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, runs as the c
 - `commands/ccs.md`: the `/read-aloud:ccs` command.
 - `vscode/`: the VS Code extension with the status bar controls.
 - `bin/claude-can-speak`: the CLI, on the `PATH` of Claude's Bash tool while the plugin is enabled.
-- `lib/claude-can-speak/`: the hooks, the worker, `clean.py` and `stream.py`.
+- `lib/claude-can-speak/`: the hooks, the worker, `clean.py`, `stream.py` and `mpris.py` (the [media keys](media-keys.md) player).
 
 Because the marketplace is a local folder, Claude Code reads the plugin straight from the clone. Edits take effect at the next session start or after `/reload-plugins`.
