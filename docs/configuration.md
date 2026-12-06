@@ -1,0 +1,28 @@
+# Configuration
+
+## config.env
+
+`~/.config/claude-can-speak/config.env` holds `KEY="value"` lines, read by the CLI and the Stop hook. `claude-can-speak voice <name>` writes `VOICE`; edit the file for the others.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `VOICE` | `af_heart` | Kokoro voice |
+| `SPEED` | `1.0` | Speaking speed; `1.2` is 20 percent faster |
+| `CCS_URL` | `http://127.0.0.1:8880` | Speech server address |
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CCS_HOME` | `~/.config/claude-can-speak` | Folder for `config.env` and the files below |
+| `CCS_URL` | `http://127.0.0.1:8880` | Speech server address; `config.env` overrides it |
+| `CCS_CONTAINER` | `kokoro` | Container name for `start`, `stop-container` and `status` |
+| `CCS_IMAGE` | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0` | Image for `start` |
+
+## Files
+
+All in `~/.config/claude-can-speak`:
+
+- `firehose.enabled`: present means speech is on.
+- `speaking.pid`: the process group of the reply being read.
+- `claude-can-speak.log`: why a reply was silent (speech off, server down, nothing left after cleaning) and any synthesis errors.

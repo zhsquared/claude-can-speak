@@ -1,0 +1,49 @@
+# Usage
+
+## Turn speech on or off
+
+Speech is off until you turn it on. The switch takes effect on the next reply, with no restart.
+
+- Terminal: `claude-can-speak on`, `claude-can-speak off`, `claude-can-speak status`.
+- Inside Claude Code: `/read-aloud:ccs on`, `/read-aloud:ccs off`, `/read-aloud:ccs status`. Claude runs the CLI and answers in one line, and that answer is read aloud too while speech is on.
+
+## Stop speech
+
+- Send your next message: the voice stops as soon as you submit it.
+- A new reply replaces the one still being read.
+- `claude-can-speak stop` or `/read-aloud:ccs stop` stops the current reply. It stops only this tool's playback, not other audio.
+- `claude-can-speak off` stops it and turns speech off.
+
+## Speak any text
+
+```sh
+claude-can-speak say "Text to read aloud."
+claude-can-speak test
+```
+
+## Voices
+
+```sh
+claude-can-speak voices
+claude-can-speak voice af_bella
+```
+
+The default is `af_heart`. Prefixes: `af_` US female, `am_` US male, `bf_` and `bm_` British. The next reply uses the new voice.
+
+## Speech server
+
+```sh
+claude-can-speak start
+claude-can-speak stop-container
+claude-can-speak status
+```
+
+`start` runs the container `kokoro`; `stop-container` stops and removes it.
+
+## What gets read
+
+- The whole reply, however long.
+- Code blocks and tables are skipped.
+- A markdown link reads its text; a bare URL is read as "link".
+- A file path is read as its last part: `lib/claude-can-speak/clean.py` becomes "clean.py".
+- Headings and list items are read as separate sentences.
