@@ -23,7 +23,6 @@ PIDFILE="$CCS_HOME/speaking.pid"
 CCS_URL="${CCS_URL:-http://127.0.0.1:8880}"
 VOICE="af_heart"
 SPEED="1.0"
-MAX_CHARS="700"
 
 # shellcheck source=/dev/null
 [ -f "$CCS_CONFIG" ] && . "$CCS_CONFIG"
@@ -61,12 +60,12 @@ TEXT="$(extract_text)"
 [ -n "$TEXT" ] || { log "no last_assistant_message; silent"; exit 0; }
 
 # --- Clean text for speech ------------------------------------------------
-# Drop fenced code blocks (unlistenable), strip common markdown, collapse
-# whitespace, cap length. Logic lives in clean.py beside this script.
+# Drop code blocks and tables, strip markdown, shorten URLs and paths, one
+# sentence per line. Logic lives in clean.py beside this script.
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLEAN_PY="${CCS_CLEAN_PY:-$SELF_DIR/clean.py}"
 [ -f "$CLEAN_PY" ] || { log "clean.py not found at $CLEAN_PY; silent"; exit 0; }
-CLEAN="$(printf '%s' "$TEXT" | python3 "$CLEAN_PY" "$MAX_CHARS" 2>>"$LOG")"
+CLEAN="$(printf '%s' "$TEXT" | python3 "$CLEAN_PY" 2>>"$LOG")"
 [ -n "$CLEAN" ] || { log "empty after cleaning; silent"; exit 0; }
 
 # --- Interrupt any currently-playing reply --------------------------------

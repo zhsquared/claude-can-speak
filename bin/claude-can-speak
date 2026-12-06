@@ -33,8 +33,7 @@ SETTINGS_JSON="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
 
 mkdir -p "$CCS_HOME" 2>/dev/null || true
 
-# Defaults; config.env overrides. (MAX_CHARS is a hook-only concern; the CLI's
-# explicit say/test never truncate, so it is not set here.)
+# Defaults; config.env overrides.
 CCS_URL="${CCS_URL:-http://127.0.0.1:8880}"; VOICE="af_heart"; SPEED="1.0"
 # shellcheck source=/dev/null
 [ -f "$CONFIG" ] && . "$CONFIG"
@@ -146,7 +145,7 @@ cmd_say() {
   [ -n "$text" ] || die "usage: claude-can-speak say <text>"
   command -v pw-play >/dev/null 2>&1 || die "no audio player (pw-play)"
   server_up || die "speech server not reachable at $CCS_URL; run: claude-can-speak start"
-  printf '%s' "$text" | python3 "$LIBEXEC/clean.py" 0 \
+  printf '%s' "$text" | python3 "$LIBEXEC/clean.py" \
     | python3 "$LIBEXEC/stream.py" "$CCS_URL" "$VOICE" "$SPEED" \
     | pw-play --rate 24000 --channels 1 --format s16 - \
     || die "speech failed"
