@@ -40,6 +40,7 @@ Kokoro-FastAPI, image `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, runs as the c
 - `.claude-plugin/marketplace.json`: the marketplace, `zhsquared`, listing this folder.
 - `hooks/hooks.json`: the Stop and UserPromptSubmit hooks.
 - `commands/ccs.md`: the `/read-aloud:ccs` command.
+- `vscode/`: the VS Code extension with the status bar controls.
 - `bin/claude-can-speak`: the CLI, on the `PATH` of Claude's Bash tool while the plugin is enabled.
 - `lib/claude-can-speak/`: the hooks, the worker, `clean.py` and `stream.py`.
 

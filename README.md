@@ -8,6 +8,7 @@ Linux only: playback uses PipeWire's `pw-play`.
 
 - [Install](docs/install.md): start the speech server, install the plugin, turn speech on, uninstall.
 - [Usage](docs/usage.md): the on/off switch, `/read-aloud:ccs`, pause and replay, stopping speech, voices, what gets read.
+- [VS Code controls](docs/vscode.md): the status bar switch and play/pause, following the focused chat.
 - [How it works](docs/how-it-works.md): from a finished reply to sound.
 - [Configuration](docs/configuration.md): voice, speed, server address, files.
 

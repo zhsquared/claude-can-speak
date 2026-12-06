@@ -25,7 +25,7 @@ claude-can-speak replay
 
 Each chat keeps its own last reply and its own paused place, and one reply plays at a time.
 
-- With VS Code open and the status bar controls installed, only the focused chat's replies are read as they arrive. Other chats' replies wait: focus that chat and press play.
+- With VS Code open and the [status bar controls](vscode.md) installed, only the focused chat's replies are read as they arrive. Other chats' replies wait: focus that chat and press play.
 - Without VS Code, every reply is read.
 - `resume`, `toggle` and `replay` act on the focused chat, else on the chat whose reply came last. Give a session id to pick another: `claude-can-speak replay <session id>`.
 

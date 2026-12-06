@@ -1,0 +1,47 @@
+{
+  "name": "read-aloud",
+  "displayName": "Read Aloud",
+  "description": "Status bar switch and play/pause for the read-aloud Claude Code plugin, following the focused Claude chat.",
+  "version": "0.1.0",
+  "publisher": "zhsquared",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhsquared/claude-can-speak.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "readAloud.toggleSpeech",
+        "title": "Turn Reading Replies On or Off",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readAloud.playPause",
+        "title": "Play or Pause",
+        "category": "Read Aloud"
+      }
+    ],
+    "configuration": {
+      "title": "Read Aloud",
+      "properties": {
+        "readAloud.cliPath": {
+          "type": "string",
+          "default": "~/.local/bin/claude-can-speak",
+          "description": "Path of the claude-can-speak CLI."
+        }
+      }
+    }
+  }
+}
