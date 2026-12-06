@@ -116,9 +116,6 @@ cmd_stop() {
     fi
     rm -f "$PIDFILE" 2>/dev/null || true
   fi
-  # Belt and suspenders: stop any stray players too.
-  pkill -TERM -x pw-play 2>/dev/null && stopped=1
-  pkill -TERM -x paplay  2>/dev/null && stopped=1
   [ "$stopped" = 1 ] && echo "stopped playback" || echo "nothing playing"
 }
 
@@ -134,7 +131,7 @@ cmd_say() {
 }
 
 cmd_test() {
-  local text="${*:-Hi Ramazan. This is Claude Code. Voice output is working, using the $VOICE voice.}"
+  local text="${*:-This is Claude Code. Voice output is working, using the $VOICE voice.}"
   echo "voice=$VOICE server=$CCS_URL"
   cmd_say "$text"
 }
