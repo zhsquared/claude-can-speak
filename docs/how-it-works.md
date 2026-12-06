@@ -23,6 +23,10 @@ The CLI owns playback, and the hooks and the VS Code extension call it. The stat
 - `last-chat`: the chat you last sent a message in.
 - `mpris.pid`: the media keys player, while it runs.
 
+## Saved audio
+
+`stream.py` saves each sentence's audio once it has arrived whole, in `~/.cache/claude-can-speak/<session id>/`, one file per sentence text, voice and speed. The next time that sentence plays (replay, resume, back, a section), it comes from disk and starts in about 0.05 s instead of about 1 s. Audio is made only while a reply is being read: `stream.py` fetches the rest of the reply ahead, about twice as fast as it is read, so jumping ahead is instant once that part has arrived. A sentence cut short by a pause isn't saved. A chat's new reply deletes its old audio, and only the 10 chats played most recently keep theirs.
+
 Playing means the recorded worker is alive; paused means a chat keeps `position` with no worker; stopped means neither. `pause` keeps `position`, `stop` deletes it, and the worker deletes it when it reads to the end. Playback commands hold a lock on `playback.lock`, so two clicks at once can't start two workers.
 
 ## Which chat is focused

@@ -32,6 +32,7 @@ CHATS="$CCS_HOME/chats"
 FOCUS="$CCS_HOME/focus"
 LAST_CHAT="$CCS_HOME/last-chat"
 MPRIS_PID="$CCS_HOME/mpris.pid"
+AUDIO_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/claude-can-speak"
 LOG="$CCS_HOME/claude-can-speak.log"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
 CONTAINER="${CCS_CONTAINER:-kokoro}"
@@ -268,6 +269,15 @@ start_mpris() {
   printf '%s' "$!" >"$MPRIS_PID"
 }
 
+# Saved audio is kept for the 10 chats played most recently; a folder's date
+# is the last time audio was saved in it or a play started from it.
+prune_audio() {
+  local dir
+  find "$AUDIO_CACHE" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' 2>/dev/null \
+    | sort -rn | tail -n +11 | cut -d' ' -f2- \
+    | while IFS= read -r dir; do rm -rf "${dir:?}"; done
+}
+
 # Reads a chat's reply aloud from sentence $2 in a detached worker. A
 # background job of a script is not a group leader, so setsid makes it one
 # without forking, and $! is both its pid and its process-group id. The worker
@@ -280,8 +290,11 @@ play_from() { # chat sentence
   [ "$start" -lt "$n" ] || start=0
   command -v pw-play >/dev/null 2>&1 || die "no audio player (pw-play)"
   printf '%s' "$start" >"$CHATS/$chat/position"
+  mkdir -p "$AUDIO_CACHE/$chat" && touch "$AUDIO_CACHE/$chat"
+  prune_audio
   CCS_HOME="$CCS_HOME" LOG="$LOG" PIDFILE="$PIDFILE" \
     REPLY="$CHATS/$chat/reply.txt" POSFILE="$CHATS/$chat/position" \
+    AUDIO_DIR="$AUDIO_CACHE/$chat" \
     CCS_URL="$CCS_URL" VOICE="$VOICE" SPEED="$SPEED" \
     setsid bash "$LIBEXEC/speak-worker.sh" "$start" </dev/null >/dev/null 2>&1 9>&- &
   printf '%s' "$!" >"$PIDFILE"
@@ -435,6 +448,7 @@ cmd_new_reply() { # chat transcript
   cat >"$CHATS/$chat/reply.txt"
   printf '%s\n' "${2:-}" >"$CHATS/$chat/transcript"
   forget_position "$chat"
+  rm -rf "${AUDIO_CACHE:?}/${chat:?}"
   # A chat's folder dates from its last reply. Folders over 30 days old go, so
   # focus has few titles to check.
   touch "$CHATS/$chat"

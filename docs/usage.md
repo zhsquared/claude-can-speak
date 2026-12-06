@@ -16,7 +16,7 @@ claude-can-speak toggle
 claude-can-speak replay
 ```
 
-- `pause` stops the reply and keeps its place; `resume` starts again at the beginning of the paused sentence, about 1 s later.
+- `pause` stops the reply and keeps its place; `resume` starts again at the beginning of the paused sentence. Sentences already heard are saved, so they start at once; a sentence not yet made takes about 1 s.
 - `toggle` pauses while a reply plays, and otherwise resumes; after a reply ends, it reads it again from the start.
 - `replay` reads the last reply again from the start.
 - `claude-can-speak status` shows the sentence being read or paused at, and the chat.
