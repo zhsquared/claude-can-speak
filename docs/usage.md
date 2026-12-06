@@ -77,7 +77,7 @@ claude-can-speak voices
 claude-can-speak voice af_bella
 ```
 
-The default is `af_heart`. Prefixes: `af_` US female, `am_` US male, `bf_` and `bm_` British. The next reply uses the new voice.
+`voices` lists the server's English voices that have a quality grade, best first, with the grade and kind (US or British, female or male); the 18 ungraded ones are older or community voices, and `voice` accepts them too. The default is `af_heart`, grade A. A reply that is playing restarts its current sentence in the new voice.
 
 ## Speech server
 
