@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # claude-can-speak speak worker: reads $REPLY aloud from sentence $1
-# (counted from 0) and keeps the sentence being read in $POSFILE.
+# (counted from 0), keeps the sentence being read in $POSFILE, and saves each
+# sentence's audio in $AUDIO_DIR for the next play.
 # `claude-can-speak` starts it detached with setsid and records its pid, which
 # is also its process-group id, so pause and stop end the whole group
 # (synthesis and player) with `kill -TERM -$pid`. Config arrives through the
@@ -10,7 +11,7 @@ set -uo pipefail
 : "${CCS_HOME:=$HOME/.config/claude-can-speak}"
 : "${LOG:=$CCS_HOME/claude-can-speak.log}"
 : "${PIDFILE:=$CCS_HOME/speaking.pid}"
-: "${REPLY:?}" "${POSFILE:?}"
+: "${REPLY:?}" "${POSFILE:?}" "${AUDIO_DIR:?}"
 : "${CCS_URL:=http://127.0.0.1:8880}"
 : "${VOICE:=af_heart}"
 : "${SPEED:=1.0}"
@@ -34,7 +35,7 @@ if ! curl -sf --max-time 2 "$CCS_URL/health" >/dev/null 2>&1; then
   exit 0
 fi
 
-python3 "$SELF_DIR/stream.py" "$CCS_URL" "$VOICE" "$SPEED" "$START" "$POSFILE" \
+python3 "$SELF_DIR/stream.py" "$CCS_URL" "$VOICE" "$SPEED" "$START" "$POSFILE" "$AUDIO_DIR" \
     <"$REPLY" 2>>"$LOG" \
   | pw-play --rate 24000 --channels 1 --format s16 - >/dev/null 2>&1 \
   || log "speech failed (voice=$VOICE, server=$CCS_URL)"

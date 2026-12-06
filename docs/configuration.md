@@ -30,4 +30,6 @@ All in `~/.config/claude-can-speak`:
 - `last-chat`: the chat you last sent a message in.
 - `mpris.pid`: the media keys player, while it runs.
 - `playback.lock`: held while a playback command runs.
+
+Saved audio is in `~/.cache/claude-can-speak/<session id>/` (`$XDG_CACHE_HOME` if set), for the 10 chats played most recently. Deleting it is safe; it is made again when a reply plays.
 - `claude-can-speak.log`: why a reply was silent (speech off, server down, nothing left after cleaning) and any synthesis errors.

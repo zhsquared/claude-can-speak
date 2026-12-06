@@ -32,6 +32,7 @@ CHATS="$CCS_HOME/chats"
 FOCUS="$CCS_HOME/focus"
 LAST_CHAT="$CCS_HOME/last-chat"
 MPRIS_PID="$CCS_HOME/mpris.pid"
+AUDIO_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/claude-can-speak"
 LOG="$CCS_HOME/claude-can-speak.log"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
 CONTAINER="${CCS_CONTAINER:-kokoro}"
@@ -83,9 +84,9 @@ COMMANDS
   say <text>        Speak arbitrary text now (always speaks).
   start | up        Start the speech server container (restarts with Docker).
   stop-container    Stop and remove the speech server container.
-  voice <name>      Set the default voice (e.g. af_heart, af_bella).
+  voice <name>      Set the voice; a reply playing restarts its sentence in it.
   speed [x]         Show or set the speed (0.25 to 4); +0.1 or -0.1 steps it.
-  voices            List known Kokoro voices.
+  voices            List the server's graded English voices, best first.
   help | --help     This text.
 
   A chat is a Claude Code session id. Without one, resume, toggle and replay
@@ -268,6 +269,15 @@ start_mpris() {
   printf '%s' "$!" >"$MPRIS_PID"
 }
 
+# Saved audio is kept for the 10 chats played most recently; a folder's date
+# is the last time audio was saved in it or a play started from it.
+prune_audio() {
+  local dir
+  find "$AUDIO_CACHE" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' 2>/dev/null \
+    | sort -rn | tail -n +11 | cut -d' ' -f2- \
+    | while IFS= read -r dir; do rm -rf "${dir:?}"; done
+}
+
 # Reads a chat's reply aloud from sentence $2 in a detached worker. A
 # background job of a script is not a group leader, so setsid makes it one
 # without forking, and $! is both its pid and its process-group id. The worker
@@ -280,8 +290,11 @@ play_from() { # chat sentence
   [ "$start" -lt "$n" ] || start=0
   command -v pw-play >/dev/null 2>&1 || die "no audio player (pw-play)"
   printf '%s' "$start" >"$CHATS/$chat/position"
+  mkdir -p "$AUDIO_CACHE/$chat" && touch "$AUDIO_CACHE/$chat"
+  prune_audio
   CCS_HOME="$CCS_HOME" LOG="$LOG" PIDFILE="$PIDFILE" \
     REPLY="$CHATS/$chat/reply.txt" POSFILE="$CHATS/$chat/position" \
+    AUDIO_DIR="$AUDIO_CACHE/$chat" \
     CCS_URL="$CCS_URL" VOICE="$VOICE" SPEED="$SPEED" \
     setsid bash "$LIBEXEC/speak-worker.sh" "$start" </dev/null >/dev/null 2>&1 9>&- &
   printf '%s' "$!" >"$PIDFILE"
@@ -435,6 +448,7 @@ cmd_new_reply() { # chat transcript
   cat >"$CHATS/$chat/reply.txt"
   printf '%s\n' "${2:-}" >"$CHATS/$chat/transcript"
   forget_position "$chat"
+  rm -rf "${AUDIO_CACHE:?}/${chat:?}"
   # A chat's folder dates from its last reply. Folders over 30 days old go, so
   # focus has few titles to check.
   touch "$CHATS/$chat"
@@ -492,6 +506,7 @@ cmd_state() {
   if chat="$(playing_chat)"; then playing=yes; else chat="$(target_chat)"; fi
   echo "speech=$([ -f "$ENABLED_FLAG" ] && echo on || echo off)"
   echo "speed=$SPEED"
+  echo "voice=$VOICE"
   echo "playing=$playing"
   echo "chat=$chat"
   [ -n "$chat" ] || return 0
@@ -572,12 +587,37 @@ _set_config() { # key value
   fi
 }
 
-cmd_voice() { [ -n "${1:-}" ] || die "usage: claude-can-speak voice <name>"; _set_config VOICE "$1"; echo "voice set to $1"; }
+# Restarts the sentence playing, if any, in the current voice and speed.
+restart_sentence() {
+  local chat
+  lock_playback
+  if chat="$(playing_chat)"; then
+    end_worker
+    play_from "$chat" "$(saved_position "$chat")" >/dev/null
+  fi
+}
+
+# A voice applies from the next request, so a reply playing restarts its
+# current sentence in it, as with speed.
+cmd_voice() { # name
+  local name="${1:-}" known
+  case "$name" in
+    ''|*[!a-z0-9_]*) die "usage: claude-can-speak voice <name> (see: claude-can-speak voices)" ;;
+  esac
+  if known="$(curl -sf --max-time 3 "$CCS_URL/v1/audio/voices")"; then
+    printf '%s' "$known" | jq -e --arg v "$name" 'any(.voices[]; .id == $v)' >/dev/null \
+      || die "the server has no voice '$name' (see: claude-can-speak voices)"
+  fi
+  _set_config VOICE "$name"
+  VOICE="$name"
+  restart_sentence
+  echo "voice set to $name"
+}
 
 # A speed applies from the next request, and stream.py fetches ahead, so a
 # reply playing restarts its current sentence at the new speed.
 cmd_speed() { # x, or +0.1 / -0.1 from the current speed
-  local want="${1:-}" new chat
+  local want="${1:-}" new
   if [ -z "$want" ]; then echo "$SPEED"; return 0; fi
   new="$(awk -v cur="$SPEED" -v want="$want" 'BEGIN {
     if (want !~ /^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)$/) exit 1
@@ -587,20 +627,26 @@ cmd_speed() { # x, or +0.1 / -0.1 from the current speed
     || die "speed must be from 0.25 to 4, or +0.1 or -0.1 from $SPEED"
   _set_config SPEED "$new"
   SPEED="$new"
-  lock_playback
-  if chat="$(playing_chat)"; then
-    end_worker
-    play_from "$chat" "$(saved_position "$chat")" >/dev/null
-  fi
+  restart_sentence
   echo "speed $new"
 }
 
+# The server's English voices that carry a quality grade, best first: name,
+# grade and kind, tab-separated. The ungraded ones are older or community
+# voices.
 cmd_voices() {
-  cat <<EOF
-kokoro voices (English; af_=US female, am_=US male, bf_/bm_=British):
-  af_heart  af_bella  af_nicole  af_aoede  af_kore  af_sarah
-  af_nova  af_sky  af_jessica  af_river  am_michael  am_fenrir  am_puck
-EOF
+  local json
+  json="$(curl -sf --max-time 3 "$CCS_URL/v1/audio/voices")" \
+    || die "speech server not reachable at $CCS_URL; run: claude-can-speak start"
+  printf '%s' "$json" | jq -r '
+    def rank: . as $g
+      | ["A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F+","F","F-"]
+      | (index($g) // 99);
+    def kind: {"af": "US female", "am": "US male",
+               "bf": "British female", "bm": "British male"}[.[0:2]];
+    [.voices[] | select((.id | test("^[ab][fm]_")) and .overall_grade != null)]
+    | sort_by((.overall_grade | rank), .id)
+    | .[] | "\(.id)\t\(.overall_grade)\t\(.id | kind)"'
 }
 
 cmd_on() {
