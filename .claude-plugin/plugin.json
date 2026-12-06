@@ -1,0 +1,8 @@
+{
+  "name": "read-aloud",
+  "version": "0.2.0",
+  "description": "Reads Claude Code replies aloud with a local Kokoro-FastAPI voice",
+  "author": { "name": "zhsquared" },
+  "repository": "https://github.com/zhsquared/claude-can-speak",
+  "license": "MIT"
+}

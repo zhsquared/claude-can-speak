@@ -1,0 +1,12 @@
+{
+  "name": "zhsquared",
+  "owner": { "name": "zhsquared" },
+  "description": "zhsquared's Claude Code plugins",
+  "plugins": [
+    {
+      "name": "read-aloud",
+      "source": "./",
+      "description": "Reads Claude Code replies aloud with a local Kokoro-FastAPI voice"
+    }
+  ]
+}
