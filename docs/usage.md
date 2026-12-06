@@ -21,6 +21,22 @@ claude-can-speak replay
 - `replay` reads the last reply again from the start.
 - `claude-can-speak status` shows the sentence being read or paused at, and the chat.
 
+## Sections
+
+A section is a paragraph or a list; a heading belongs to the text under it.
+
+```sh
+claude-can-speak back
+claude-can-speak next
+claude-can-speak sections
+claude-can-speak section 3
+```
+
+- `back` goes to the start of the section being read, or to the section before while that section's first sentence plays.
+- `next` goes to the next section.
+- `sections` lists each section by its first sentence; `section <n>` plays section n.
+- All of them start playing, also from a pause, and act on the reply playing, else on the focused chat's reply.
+
 ## Several chats
 
 Each chat keeps its own last reply and its own paused place, and one reply plays at a time.
