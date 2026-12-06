@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# claude-can-speak speak worker: reads reply.txt aloud from sentence $1
-# (counted from 0). `claude-can-speak` starts it detached with setsid and
-# records its pid, which is also its process-group id, so pause and stop end
-# the whole group (synthesis and player) with `kill -TERM -$pid`. Config
-# arrives through the environment.
+# claude-can-speak speak worker: reads $REPLY aloud from sentence $1
+# (counted from 0) and keeps the sentence being read in $POSFILE.
+# `claude-can-speak` starts it detached with setsid and records its pid, which
+# is also its process-group id, so pause and stop end the whole group
+# (synthesis and player) with `kill -TERM -$pid`. Config arrives through the
+# environment.
 set -uo pipefail
 
 : "${CCS_HOME:=$HOME/.config/claude-can-speak}"
 : "${LOG:=$CCS_HOME/claude-can-speak.log}"
 : "${PIDFILE:=$CCS_HOME/speaking.pid}"
-: "${REPLY:=$CCS_HOME/reply.txt}"
-: "${POSFILE:=$CCS_HOME/position}"
+: "${REPLY:?}" "${POSFILE:?}"
 : "${CCS_URL:=http://127.0.0.1:8880}"
 : "${VOICE:=af_heart}"
 : "${SPEED:=1.0}"
