@@ -2,7 +2,7 @@
 
 ## config.env
 
-`~/.config/claude-can-speak/config.env` holds `KEY="value"` lines, read by the CLI and the Stop hook. `claude-can-speak voice <name>` writes `VOICE`; edit the file for the others.
+`~/.config/claude-can-speak/config.env` holds `KEY="value"` lines, read by the CLI and the Stop hook. `claude-can-speak voice <name>` writes `VOICE` and `claude-can-speak speed <x>` writes `SPEED`; edit the file for `CCS_URL`.
 
 | Key | Default | Meaning |
 |---|---|---|

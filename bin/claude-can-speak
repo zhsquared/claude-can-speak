@@ -83,6 +83,7 @@ COMMANDS
   start | up        Start the speech server container (restarts with Docker).
   stop-container    Stop and remove the speech server container.
   voice <name>      Set the default voice (e.g. af_heart, af_bella).
+  speed [x]         Show or set the speed (0.25 to 4); +0.1 or -0.1 steps it.
   voices            List known Kokoro voices.
   help | --help     This text.
 
@@ -477,6 +478,7 @@ cmd_state() {
   local chat playing=no pos sec
   if chat="$(playing_chat)"; then playing=yes; else chat="$(target_chat)"; fi
   echo "speech=$([ -f "$ENABLED_FLAG" ] && echo on || echo off)"
+  echo "speed=$SPEED"
   echo "playing=$playing"
   echo "chat=$chat"
   [ -n "$chat" ] || return 0
@@ -559,6 +561,27 @@ _set_config() { # key value
 
 cmd_voice() { [ -n "${1:-}" ] || die "usage: claude-can-speak voice <name>"; _set_config VOICE "$1"; echo "voice set to $1"; }
 
+# A speed applies from the next request, and stream.py fetches ahead, so a
+# reply playing restarts its current sentence at the new speed.
+cmd_speed() { # x, or +0.1 / -0.1 from the current speed
+  local want="${1:-}" new chat
+  if [ -z "$want" ]; then echo "$SPEED"; return 0; fi
+  new="$(awk -v cur="$SPEED" -v want="$want" 'BEGIN {
+    if (want !~ /^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)$/) exit 1
+    v = (want ~ /^[+-]/) ? cur + want : want + 0
+    if (v < 0.25 || v > 4) exit 1
+    s = sprintf("%.2f", v); sub(/0$/, "", s); print s }')" \
+    || die "speed must be from 0.25 to 4, or +0.1 or -0.1 from $SPEED"
+  _set_config SPEED "$new"
+  SPEED="$new"
+  lock_playback
+  if chat="$(playing_chat)"; then
+    end_worker
+    play_from "$chat" "$(saved_position "$chat")" >/dev/null
+  fi
+  echo "speed $new"
+}
+
 cmd_voices() {
   cat <<EOF
 kokoro voices (English; af_=US female, am_=US male, bf_/bm_=British):
@@ -603,6 +626,7 @@ case "${1:-help}" in
   stop-container) cmd_stop_container ;;
   voice)          shift; cmd_voice "${1:-}" ;;
   voices)         cmd_voices ;;
+  speed)          cmd_speed "${2:-}" ;;
   help|-h|--help) cmd_help ;;
   --version|-V)   echo "claude-can-speak $VERSION" ;;
   *)              die "unknown command '$1' (try: claude-can-speak help)" ;;

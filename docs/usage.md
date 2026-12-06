@@ -37,6 +37,17 @@ claude-can-speak section 3
 - `sections` lists each section by its first sentence; `section <n>` plays section n.
 - All of them start playing, also from a pause, and act on the reply playing, else on the focused chat's reply.
 
+## Speed
+
+```sh
+claude-can-speak speed 1.5
+claude-can-speak speed +0.1
+claude-can-speak speed -0.1
+claude-can-speak speed
+```
+
+The speed is from 0.25 to 4, for all chats; `speed` alone shows it. A reply that is playing restarts its current sentence at the new speed.
+
 ## Several chats
 
 Each chat keeps its own last reply and its own paused place, and one reply plays at a time.
