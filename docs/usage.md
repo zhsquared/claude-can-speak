@@ -56,9 +56,21 @@ Each chat keeps its own last reply and its own paused place, and one reply plays
 - Without VS Code, every reply is read.
 - `resume`, `toggle` and `replay` act on the focused chat, else on the chat whose reply came last. Give a session id to pick another: `claude-can-speak replay <session id>`.
 
+## Read a file
+
+```sh
+claude-can-speak read notes.md
+claude-can-speak read --restart notes.md
+```
+
+- `read` reads a markdown or text file aloud. Pause, sections, speed and voice work as for a reply.
+- A file keeps its place for 30 days: `read` on the same file resumes at the sentence it stopped at. `read --restart`, a file whose text changed, and a file read to the end start from the top.
+- Reading a file gives it the controls, and while it plays it keeps them: replies are saved, not read, and sending a message does not stop it.
+- Once the file is paused, sending a message or switching to a Claude tab in VS Code hands the controls to that chat. `read` the file again to go on.
+
 ## Stop speech
 
-- Send your next message: the voice stops as soon as you submit it.
+- Send your next message: the voice stops as soon as you submit it, unless a file is being read.
 - A new reply replaces the one still being read.
 - `claude-can-speak stop` or `/read-aloud:ccs stop` stops the current reply and forgets its place. It stops only this tool's playback, not other audio.
 - `claude-can-speak off` pauses it, keeping its place, and turns speech off; play resumes it.

@@ -8,11 +8,15 @@
 4. The worker checks the server's `/health`, then pipes the sentences through `stream.py` into `pw-play`. `stream.py` sends one request per sentence to Kokoro-FastAPI (`/v1/audio/speech`, streamed 24 kHz 16-bit PCM) and fetches the next sentences while the current one plays.
 5. When you send a message, the UserPromptSubmit hook, `interrupt.sh`, runs `claude-can-speak typed` with the chat's session id: the voice stops, and while VS Code is open that chat becomes the focused one.
 
+## Reading a file
+
+`claude-can-speak read <file>` runs `clean.py` on the file, saves the sentences in `chats/file-<hash of the file's path>/` with the file's name as `title`, moves the focus to that folder and starts the worker, as for a reply. While that worker runs, `new-reply` saves replies without reading them, and `typed` and `focus` leave the voice and the focus as they are.
+
 ## Playback state
 
 The CLI owns playback, and the hooks and the VS Code extension call it. The state is in `~/.config/claude-can-speak/`:
 
-- `chats/<session id>/`: one folder per chat, removed after 30 days without a reply.
+- `chats/<session id>/`: one folder per chat, removed after 30 days without a reply. A file read aloud has a folder of the same kind, `chats/file-<hash>/`, with `reply.txt`, `position` and `title`.
   - `reply.txt`: the chat's last reply.
   - `position`: the number of the sentence being read or paused at, counted from 0. `stream.py` writes it as it starts each sentence, and shrinks its pipe to `pw-play` to 4 KiB, so the number trails the sound by under 0.1 s.
   - `transcript`: the path of the chat's transcript, where its title is read from.
