@@ -93,6 +93,8 @@ claude-can-speak status
 
 - The whole reply, however long.
 - Code blocks and tables are skipped.
+- YAML frontmatter, HTML comments and tags, checkbox marks and `[key:: value]` fields are skipped.
+- A `$$` math block is read as "equation".
 - A markdown link reads its text; a bare URL is read as "link".
 - A file path is read as its last part: `lib/claude-can-speak/clean.py` becomes "clean.py".
 - Headings and list items are read as separate sentences.
