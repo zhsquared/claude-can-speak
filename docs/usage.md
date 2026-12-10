@@ -67,6 +67,7 @@ claude-can-speak read --restart notes.md
 - A file keeps its place for 30 days: `read` on the same file resumes at the sentence it stopped at. `read --restart`, a file whose text changed, and a file read to the end start from the top.
 - Reading a file gives it the controls, and while it plays it keeps them: replies are saved, not read, and sending a message does not stop it.
 - Once the file is paused, sending a message or switching to a Claude tab in VS Code hands the controls to that chat. `read` the file again to go on.
+- In VS Code, the [status bar extension](vscode.md#read-a-file) has a button and commands for the open file.
 
 ## Stop speech
 

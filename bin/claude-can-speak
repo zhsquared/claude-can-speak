@@ -528,6 +528,7 @@ cmd_state() {
   echo "playing=$playing"
   echo "chat=$chat"
   [ -n "$chat" ] || return 0
+  if is_file "$chat"; then echo "file=yes"; else echo "file=no"; fi
   echo "sentences=$(sentence_count "$chat")"
   echo "section_count=$(section_count "$chat")"
   pos="$(saved_position "$chat")"

@@ -14,6 +14,13 @@ Back, next and the counter show only while the chat has a reply. Back, next and 
 
 The Command Palette (Ctrl+Shift+P) has every control under `Read Aloud:`, plus `Speed Up by 0.1` and `Slow Down by 0.1`. To bind keys to them, open Keyboard Shortcuts (Ctrl+K Ctrl+S) or edit the file directly: `code ~/.config/Code/User/keybindings.json`.
 
+## Read a file
+
+- `Read Aloud: Read This File` in the Command Palette (Ctrl+Shift+P) reads the file in the active editor from its saved place (`claude-can-speak read <file>`). `Read Aloud: Read This File from the Start` starts over (`claude-can-speak read --restart <file>`).
+- A markdown file has a play button at the top right of its editor and of its preview, and `Read This File` in its right-click menu in the Explorer. A preview's file is found from the tab's label; when two open files share that name, use the editor or the Explorer.
+- The file on disk is read: save first to hear unsaved changes.
+- The status bar controls then act on the file. [Read a file](usage.md#read-a-file) says when they go back to a chat.
+
 ## Several chats
 
 While VS Code is open, only the focused chat's replies are read as they arrive; other chats' replies wait until you focus that chat and press play. The focused chat is the Claude tab you last clicked, or the chat you last sent a message in, whichever came last. See [Which chat is focused](how-it-works.md#which-chat-is-focused) for how a tab is matched to its chat and where that fails.
@@ -25,7 +32,7 @@ The extension needs the plugin's CLI at `~/.local/bin/claude-can-speak` (see [In
 ```sh
 cd vscode
 npx --yes @vscode/vsce package
-code --install-extension read-aloud-0.3.0.vsix
+code --install-extension read-aloud-0.4.0.vsix
 ```
 
 After a change, package and install again, then run `Developer: Reload Window` from the Command Palette (Ctrl+Shift+P).
