@@ -32,6 +32,7 @@ CHATS="$CCS_HOME/chats"
 FOCUS="$CCS_HOME/focus"
 LAST_CHAT="$CCS_HOME/last-chat"
 MPRIS_PID="$CCS_HOME/mpris.pid"
+SERVER_PID="$CCS_HOME/server.pid"
 AUDIO_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/claude-can-speak"
 LOG="$CCS_HOME/claude-can-speak.log"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
@@ -42,6 +43,12 @@ mkdir -p "$CCS_HOME" 2>/dev/null || true
 
 # Defaults; config.env overrides.
 CCS_URL="${CCS_URL:-http://127.0.0.1:8880}"; VOICE="af_heart"; SPEED="1.0"
+# Where Docker can't run (Ubuntu in Termux on Android), CCS_ENGINE="sherpa"
+# serves Supertonic through sherpa-onnx in place of the Kokoro container.
+CCS_ENGINE="docker"
+CCS_SHERPA_PYTHON="$HOME/.local/opt/sherpa-onnx-2.0.3/bin/python"
+CCS_SHERPA_MODEL="$HOME/.local/opt/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+CCS_SHERPA_VOICES="F5,F1"
 # shellcheck source=/dev/null
 [ -f "$CONFIG" ] && . "$CONFIG"
 
@@ -70,7 +77,7 @@ USAGE
 
 COMMANDS
   on | off          Read each reply as it arrives, or don't. Default off.
-  status            Show firehose state, voice, server, and container.
+  status            Show firehose state, voice, server, and container or engine.
   test [text]       Speak a sample (or the given text) with the current voice.
   pause             Pause the reply being read.
   resume [chat]     Resume a chat's reply at the start of its paused sentence.
@@ -84,8 +91,10 @@ COMMANDS
   say <text>        Speak arbitrary text now (always speaks).
   read <file>       Read a markdown or text file or a PDF, from its saved place.
   page <n>          Play the PDF being read from page n.
-  start | up        Start the speech server container (restarts with Docker).
-  stop-container    Stop and remove the speech server container.
+  start | up        Start the speech server: the Kokoro container (restarts
+                    with Docker), or with CCS_ENGINE=sherpa the Supertonic one.
+  stop-server       Stop the speech server; with Docker, remove its container.
+                    (stop-container is the same command.)
   voice <name>      Set the voice; a reply playing restarts its sentence in it.
   speed [x]         Show or set the speed (0.25 to 4); +0.1 or -0.1 steps it.
   voices            List the server's graded English voices, best first.
@@ -124,7 +133,30 @@ server_up() {
   curl -sf --max-time 2 "$CCS_URL/health" >/dev/null 2>&1
 }
 
+server_pid() {
+  local pid
+  pid="$(cat "$SERVER_PID" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && echo "$pid"
+}
+
+# The Supertonic server runs detached, like a reply's worker. Under
+# proot-distro it still ends with the login session that started it.
+start_sherpa() {
+  local pid
+  if pid="$(server_pid)"; then
+    echo "Supertonic server already running (pid $pid)"; return 0
+  fi
+  [ -x "$CCS_SHERPA_PYTHON" ] || die "no sherpa-onnx Python at $CCS_SHERPA_PYTHON (see docs/phone.md)"
+  [ -d "$CCS_SHERPA_MODEL" ] || die "no Supertonic model at $CCS_SHERPA_MODEL (see docs/phone.md)"
+  setsid "$CCS_SHERPA_PYTHON" "$LIBEXEC/sherpa_server.py" "$CCS_SHERPA_MODEL" \
+    --port "${CCS_URL##*:}" --voices "$CCS_SHERPA_VOICES" \
+    </dev/null >/dev/null 2>>"$LOG" 9>&- &
+  printf '%s' "$!" >"$SERVER_PID"
+  echo "started the Supertonic server; ready at $CCS_URL in a few seconds"
+}
+
 cmd_start() {
+  if [ "$CCS_ENGINE" = sherpa ]; then start_sherpa; return; fi
   require_docker
   if docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true; then
     echo "container $CONTAINER already running"; return 0
@@ -135,7 +167,17 @@ cmd_start() {
     && echo "started $CONTAINER ($IMAGE); ready at $CCS_URL in a few seconds"
 }
 
-cmd_stop_container() {
+cmd_stop_server() {
+  local pid
+  if [ "$CCS_ENGINE" = sherpa ]; then
+    if pid="$(server_pid)"; then
+      kill "$pid" && echo "stopped the Supertonic server"
+    else
+      echo "no server to stop"
+    fi
+    rm -f "$SERVER_PID"
+    return 0
+  fi
   docker rm -f "$CONTAINER" >/dev/null 2>&1 && echo "removed $CONTAINER" \
     || echo "no container to remove"
 }
@@ -276,6 +318,9 @@ end_worker() {
 # MPRIS player that leaves the bus on its own once playback stops.
 start_mpris() {
   local pid
+  # No session bus (Termux on Android) means no media panel to reach.
+  [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] \
+    || return 0
   pid="$(cat "$MPRIS_PID" 2>/dev/null)"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
   setsid python3 "$LIBEXEC/mpris.py" "$SELF/claude-can-speak" \
@@ -672,7 +717,7 @@ cmd_status() {
   else
     echo "off (replies saved, not read; 'claude-can-speak on' to read them)"
   fi
-  local chat focus
+  local chat focus pid
   printf 'playback     : '
   if chat="$(playing_chat)"; then
     echo "playing sentence $(($(saved_position "$chat") + 1)) of $(sentence_count "$chat")"
@@ -699,9 +744,14 @@ cmd_status() {
   printf 'voice        : %s (speed %s)\n' "$VOICE" "$SPEED"
   printf 'server       : '
   server_up && echo "$CCS_URL ready" || echo "$CCS_URL not reachable (run: start)"
-  printf 'container    : '
-  docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true \
-    && echo "$CONTAINER running ($IMAGE)" || echo "$CONTAINER not running"
+  if [ "$CCS_ENGINE" = sherpa ]; then
+    printf 'engine       : Supertonic through sherpa-onnx, '
+    if pid="$(server_pid)"; then echo "pid $pid"; else echo "not running (run: start)"; fi
+  else
+    printf 'container    : '
+    docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true \
+      && echo "$CONTAINER running ($IMAGE)" || echo "$CONTAINER not running"
+  fi
 }
 
 _set_config() { # key value
@@ -810,7 +860,7 @@ case "${1:-help}" in
   focus)          cmd_focus "${2:-}" "${3:-}" ;;
   state)          cmd_state ;;
   start|up)       cmd_start ;;
-  stop-container) cmd_stop_container ;;
+  stop-server|stop-container) cmd_stop_server ;;
   voice)          shift; cmd_voice "${1:-}" ;;
   voices)         cmd_voices ;;
   speed)          cmd_speed "${2:-}" ;;

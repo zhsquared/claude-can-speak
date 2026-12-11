@@ -110,11 +110,11 @@ claude-can-speak voice af_bella
 
 ```sh
 claude-can-speak start
-claude-can-speak stop-container
+claude-can-speak stop-server
 claude-can-speak status
 ```
 
-`start` runs the container `kokoro`; `stop-container` stops and removes it.
+`start` runs the container `kokoro`; `stop-server` (or `stop-container`) stops and removes it. With `CCS_ENGINE="sherpa"` in `config.env`, `start` runs the Supertonic server instead and `stop-server` stops it ([phone.md](phone.md)).
 
 ## What gets read
 
