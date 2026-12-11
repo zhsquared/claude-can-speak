@@ -276,13 +276,14 @@ async function pickVoice() {
     vscode.window.showWarningMessage(`Read Aloud: ${e.message.replace(/^claude-can-speak: /, '')}`);
     return;
   }
-  const choices = out.split('\n').filter(Boolean).map((line) => {
-    const [name, grade, kind] = line.split('\t');
-    const current = name === state.voice ? ', current' : '';
-    return { label: name, description: `grade ${grade}, ${kind}${current}` };
+  const voices = out.split('\n').filter(Boolean).map((line) => line.split('\t'));
+  // A server that grades no voices (Supertonic) gives only names.
+  const choices = voices.map(([name, grade, kind]) => {
+    const details = [grade && `grade ${grade}`, kind, name === state.voice && 'current'];
+    return { label: name, description: details.filter(Boolean).join(', ') };
   });
   const pick = await vscode.window.showQuickPick(choices, {
-    placeHolder: 'Voice, best graded first',
+    placeHolder: voices.some(([, grade]) => grade) ? 'Voice, best graded first' : 'Voice',
     matchOnDescription: true,
   });
   if (pick) command('voice', pick.label);

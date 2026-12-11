@@ -786,7 +786,10 @@ cmd_voice() { # name
     ''|*[!a-z0-9_]*) die "usage: claude-can-speak voice <name> (see: claude-can-speak voices)" ;;
   esac
   if known="$(curl -sf --max-time 3 "$CCS_URL/v1/audio/voices")"; then
-    printf '%s' "$known" | jq -e --arg v "$name" 'any(.voices[]; .id == $v)' >/dev/null \
+    printf '%s' "$known" | python3 -c '
+import json, sys
+voices = json.load(sys.stdin)["voices"]
+sys.exit(0 if any(v["id"] == sys.argv[1] for v in voices) else 1)' "$name" \
       || die "the server has no voice '$name' (see: claude-can-speak voices)"
   fi
   _set_config VOICE "$name"
@@ -812,22 +815,24 @@ cmd_speed() { # x, or +0.1 / -0.1 from the current speed
   echo "speed $new"
 }
 
-# The server's English voices that carry a quality grade, best first: name,
-# grade and kind, tab-separated. The ungraded ones are older or community
-# voices.
+# The server's voices, best first: name, grade and kind, tab-separated. From
+# Kokoro, the English voices that carry a quality grade (the ungraded ones are
+# older or community voices); from a server that grades none, all of them.
 cmd_voices() {
   local json
   json="$(curl -sf --max-time 3 "$CCS_URL/v1/audio/voices")" \
     || die "speech server not reachable at $CCS_URL; run: claude-can-speak start"
-  printf '%s' "$json" | jq -r '
-    def rank: . as $g
-      | ["A","A-","B+","B","B-","C+","C","C-","D+","D","D-","F+","F","F-"]
-      | (index($g) // 99);
-    def kind: {"af": "US female", "am": "US male",
-               "bf": "British female", "bm": "British male"}[.[0:2]];
-    [.voices[] | select((.id | test("^[ab][fm]_")) and .overall_grade != null)]
-    | sort_by((.overall_grade | rank), .id)
-    | .[] | "\(.id)\t\(.overall_grade)\t\(.id | kind)"'
+  printf '%s' "$json" | python3 -c '
+import json, re, sys
+ranks = ["A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F+", "F", "F-"]
+kinds = {"af": "US female", "am": "US male", "bf": "British female", "bm": "British male"}
+voices = json.load(sys.stdin)["voices"]
+graded = [v for v in voices if re.match("[ab][fm]_", v["id"]) and v.get("overall_grade")]
+for v in sorted(graded, key=lambda v: (ranks.index(v["overall_grade"]) if v["overall_grade"] in ranks else 99, v["id"])):
+    print("%s\t%s\t%s" % (v["id"], v["overall_grade"], kinds[v["id"][:2]]))
+if not graded:
+    for v in voices:
+        print("%s\t\t" % v["id"])'
 }
 
 cmd_on() {
