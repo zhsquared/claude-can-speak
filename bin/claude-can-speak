@@ -133,6 +133,11 @@ server_up() {
   curl -sf --max-time 2 "$CCS_URL/health" >/dev/null 2>&1
 }
 
+# The players play-pcm.sh can use.
+have_player() {
+  command -v pw-play >/dev/null 2>&1 || command -v pacat >/dev/null 2>&1
+}
+
 server_pid() {
   local pid
   pid="$(cat "$SERVER_PID" 2>/dev/null)"
@@ -347,7 +352,7 @@ play_from() { # chat sentence
   n="$(sentence_count "$chat")"
   [ "$n" -gt 0 ] || die "no reply to read yet in this chat"
   [ "$start" -lt "$n" ] || start=0
-  command -v pw-play >/dev/null 2>&1 || die "no audio player (pw-play)"
+  have_player || die "no audio player (pw-play or pacat)"
   printf '%s' "$start" >"$CHATS/$chat/position"
   mkdir -p "$AUDIO_CACHE/$chat" && touch "$AUDIO_CACHE/$chat"
   prune_audio
@@ -598,11 +603,11 @@ cmd_state() {
 cmd_say() {
   local text="$*"
   [ -n "$text" ] || die "usage: claude-can-speak say <text>"
-  command -v pw-play >/dev/null 2>&1 || die "no audio player (pw-play)"
+  have_player || die "no audio player (pw-play or pacat)"
   server_up || die "speech server not reachable at $CCS_URL; run: claude-can-speak start"
   printf '%s' "$text" | python3 "$LIBEXEC/clean.py" \
     | python3 "$LIBEXEC/stream.py" "$CCS_URL" "$VOICE" "$SPEED" \
-    | pw-play --rate 24000 --channels 1 --format s16 - \
+    | bash "$LIBEXEC/play-pcm.sh" \
     || die "speech failed"
 }
 
