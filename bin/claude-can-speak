@@ -82,6 +82,7 @@ COMMANDS
   sections          List the sections by their first sentence.
   stop              Stop the reply being read and forget its place.
   say <text>        Speak arbitrary text now (always speaks).
+  read <file>       Read a markdown or text file aloud, from its saved place.
   start | up        Start the speech server container (restarts with Docker).
   stop-container    Stop and remove the speech server container.
   voice <name>      Set the voice; a reply playing restarts its sentence in it.
@@ -93,6 +94,10 @@ COMMANDS
   act on the chat focused in VS Code, else the chat whose reply came last.
   back, next and section act on the reply playing, else on that chat. A
   section is a paragraph or a list; a heading belongs to the text under it.
+
+  A file is kept like a chat, and reading it gives it the controls. While it
+  plays, replies are saved, not read, and sending a message does not stop it.
+  read --restart <file> starts from the top, as does a file whose text changed.
 
   For the hooks and the VS Code extension:
   new-reply <chat> <transcript>   Save a reply (on stdin); read it if focused.
@@ -137,9 +142,16 @@ cmd_stop_container() {
 # reply.txt, position (its place, counted from 0), transcript (the path of its
 # transcript) and title (cached from the transcript). One reply plays at a
 # time: speaking.pid is the worker, speaking.chat its chat.
+#
+# A file read aloud is kept the same way, in chats/file-<hash of its path>/,
+# with its text in reply.txt and its name in title.
 
 valid_chat() {
   case "$1" in ''|*[!A-Za-z0-9_-]*) die "not a chat id: '$1'" ;; esac
+}
+
+is_file() { # chat
+  case "${1:-}" in file-*) return 0 ;; *) return 1 ;; esac
 }
 
 # Playing while the recorded worker lives; paused while a chat keeps a position
@@ -454,6 +466,7 @@ cmd_new_reply() { # chat transcript
   touch "$CHATS/$chat"
   find "$CHATS" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
   if ! [ -f "$ENABLED_FLAG" ]; then echo "saved; speech is off"; return 0; fi
+  if is_file "$(playing_chat)"; then echo "saved; a file is being read"; return 0; fi
   if focus="$(focus_live)" && [ -n "$focus" ] && [ "$focus" != "$chat" ]; then
     echo "saved; another chat is focused"; return 0
   fi
@@ -462,11 +475,13 @@ cmd_new_reply() { # chat transcript
 }
 
 # The UserPromptSubmit hook's entry: you sent a message in this chat, so the
-# voice stops, and while VS Code is open this chat becomes the focused one.
+# voice stops, and while VS Code is open this chat becomes the focused one. A
+# file being read plays on and keeps the focus.
 cmd_typed() { # chat
   local chat="$1" pid
   valid_chat "$chat"
   printf '%s\n' "$chat" >"$LAST_CHAT"
+  if is_file "$(playing_chat)"; then return 0; fi
   if focus_live >/dev/null; then
     pid="$(sed -n 2p "$FOCUS")"
     write_focus "$chat" "$pid"
@@ -476,14 +491,17 @@ cmd_typed() { # chat
 
 # The VS Code extension's entry when a Claude tab gets focus: finds the chat
 # whose title the tab shows. Titles alike, or no match: the chat you last
-# sent a message in.
+# sent a message in. A file being read keeps the focus, so play resumes it
+# after a pause.
 cmd_focus() { # tab-label pid
   local label pid="${2:-}" dir id last chat="" matches=()
   case "$pid" in ''|*[!0-9]*) die "usage: claude-can-speak focus <tab label> <pid>" ;; esac
+  if is_file "$(playing_chat)"; then echo "a file is being read; it keeps the focus"; return 0; fi
   label="$(squash_spaces "${1:-}")"
   for dir in "$CHATS"/*/; do
     [ -d "$dir" ] || continue
     id="$(basename "$dir")"
+    is_file "$id" && continue
     label_matches "$label" "$(squash_spaces "$(chat_title "$id")")" && matches+=("$id")
   done
   last="$(cat "$LAST_CHAT" 2>/dev/null)"
@@ -510,6 +528,7 @@ cmd_state() {
   echo "playing=$playing"
   echo "chat=$chat"
   [ -n "$chat" ] || return 0
+  if is_file "$chat"; then echo "file=yes"; else echo "file=no"; fi
   echo "sentences=$(sentence_count "$chat")"
   echo "section_count=$(section_count "$chat")"
   pos="$(saved_position "$chat")"
@@ -542,6 +561,39 @@ cmd_test() {
   cmd_say "$text"
 }
 
+# Reads a file aloud from its saved place, or from the top when its text has
+# changed. The file takes the focus, so the controls act on it.
+cmd_read() { # [--restart] file
+  local restart=no file path id dir
+  if [ "${1:-}" = "--restart" ]; then restart=yes; shift; fi
+  file="${1:-}"
+  [ -n "$file" ] || die "usage: claude-can-speak read [--restart] <file>"
+  [ -f "$file" ] || die "no such file: $file"
+  path="$(realpath -- "$file")" || die "no such file: $file"
+  grep -Iq . -- "$path" || die "not a text file, or empty: $file"
+  server_up || die "speech server not reachable at $CCS_URL; run: claude-can-speak start"
+  id="file-$(printf '%s' "$path" | sha1sum | cut -c1-16)"
+  dir="$CHATS/$id"
+  mkdir -p "$dir"
+  lock_playback
+  python3 "$LIBEXEC/clean.py" <"$path" >"$dir/reply.new" 2>>"$LOG"
+  if ! grep -q . "$dir/reply.new"; then
+    rm -f "$dir/reply.new"
+    die "nothing to read in $file"
+  fi
+  end_worker
+  if [ "$restart" = yes ] || ! cmp -s "$dir/reply.new" "$dir/reply.txt"; then
+    forget_position "$id"
+  fi
+  mv -f "$dir/reply.new" "$dir/reply.txt"
+  basename -- "$path" >"$dir/title"
+  touch "$dir"
+  if focus_live >/dev/null; then
+    write_focus "$id" "$(sed -n 2p "$FOCUS")"
+  fi
+  play_from "$id" "$(saved_position "$id")"
+}
+
 cmd_status() {
   echo "claude-can-speak $VERSION"
   printf 'firehose     : '
@@ -562,7 +614,7 @@ cmd_status() {
       echo "stopped"
     fi
   fi
-  printf 'chat         : '
+  if is_file "$chat"; then printf 'file         : '; else printf 'chat         : '; fi
   if [ -z "$chat" ]; then
     echo "none yet"
   else
@@ -668,6 +720,7 @@ case "${1:-help}" in
   status)         cmd_status ;;
   test)           shift; cmd_test "$@" ;;
   say)            shift; cmd_say "$@" ;;
+  read)           shift; cmd_read "$@" ;;
   stop)           cmd_stop ;;
   pause)          cmd_pause ;;
   resume)         cmd_resume "${2:-}" ;;

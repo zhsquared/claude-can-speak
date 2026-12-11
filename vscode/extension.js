@@ -69,6 +69,7 @@ function render() {
   voice.tooltip = `Voice: ${state.voice || 'af_heart'}. Click to change it.`;
   voice.show();
 
+  const isFile = state.file === 'yes';
   const title = state.title ? `"${state.title}"` : 'this chat';
   const n = Number(state.sentences || 0);
   const at = Number(state.position || 0);
@@ -94,7 +95,9 @@ function render() {
     play.tooltip = `Paused: ${title} at ${where}. Click to resume.`;
   } else {
     play.text = '$(play)';
-    play.tooltip = `Play the last reply in ${title} (${count} sections).`;
+    play.tooltip = isFile
+      ? `Play ${title} from the start (${count} sections).`
+      : `Play the last reply in ${title} (${count} sections).`;
   }
   play.show();
 }
@@ -155,6 +158,43 @@ async function command(...args) {
     vscode.window.showWarningMessage(`Read Aloud: ${e.message.replace(/^claude-can-speak: /, '')}`);
   }
   refresh();
+}
+
+function isMarkdownPreview(tab) {
+  return tab && tab.input instanceof vscode.TabInputWebview
+    && tab.input.viewType.endsWith('markdown.preview');
+}
+
+// The file a read command acts on: the one a menu passed, else the active
+// tab's. A markdown preview tab carries no file, only a label such as
+// "Preview notes.md", so its file is the one open document of that name.
+function fileToRead(uri) {
+  if (uri instanceof vscode.Uri) return uri;
+  const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+  if (tab && tab.input && tab.input.uri instanceof vscode.Uri) return tab.input.uri;
+  if (isMarkdownPreview(tab)) {
+    const name = tab.label.replace(/^\[?Preview\]? /, '');
+    const docs = vscode.workspace.textDocuments.filter(
+      (d) => d.uri.scheme === 'file' && path.basename(d.uri.fsPath) === name);
+    return docs.length === 1 ? docs[0].uri : undefined;
+  }
+  const editor = vscode.window.activeTextEditor;
+  return editor && editor.document.uri;
+}
+
+// The CLI reads the file on disk, from its saved place unless restart is set.
+function readFile(uri, restart) {
+  const file = fileToRead(uri);
+  if (!file || file.scheme !== 'file') {
+    vscode.window.showWarningMessage(
+      'Read Aloud: no saved file to read here. Focus the file\'s editor, or right-click the file in the Explorer.');
+    return;
+  }
+  const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === file.toString());
+  if (doc && doc.isDirty) {
+    vscode.window.showInformationMessage('Read Aloud: reading the saved file; unsaved changes are not read.');
+  }
+  command('read', ...(restart ? ['--restart'] : []), file.fsPath);
 }
 
 async function pickSection() {
@@ -253,6 +293,8 @@ function activate(context) {
     vscode.commands.registerCommand('readAloud.pickVoice', pickVoice),
     vscode.commands.registerCommand('readAloud.faster', () => command('speed', '+0.1')),
     vscode.commands.registerCommand('readAloud.slower', () => command('speed', '-0.1')),
+    vscode.commands.registerCommand('readAloud.readFile', (uri) => readFile(uri, false)),
+    vscode.commands.registerCommand('readAloud.readFileFromStart', (uri) => readFile(uri, true)),
     vscode.window.tabGroups.onDidChangeTabs(reportFocus),
     vscode.window.tabGroups.onDidChangeTabGroups(reportFocus),
     vscode.window.onDidChangeWindowState((e) => {
