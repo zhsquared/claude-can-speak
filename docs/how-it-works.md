@@ -45,6 +45,8 @@ On an Intel i5-1335U laptop CPU, plugged in, the first sound comes about 1 s aft
 
 Kokoro-FastAPI, image `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, runs as the container `kokoro` on `127.0.0.1:8880` only, with `--restart unless-stopped`. It keeps the Kokoro-82M model loaded and uses about 1.5 GB of RAM.
 
+With `CCS_ENGINE="sherpa"`, `sherpa_server.py` serves instead, as a detached process recorded in `server.pid` ([phone.md](phone.md)). It loads Supertonic 3 (int8) through sherpa-onnx once, then answers the same three requests on `127.0.0.1:8880`: `/health`, `/v1/audio/voices` and `/v1/audio/speech` in PCM. Supertonic makes 44.1 kHz audio; the server filters and resamples it to 24 kHz, so the player and the saved audio are the same as with Kokoro.
+
 ## Plugin layout
 
 - `.claude-plugin/plugin.json`: the plugin, `read-aloud`.
