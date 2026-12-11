@@ -82,7 +82,8 @@ COMMANDS
   sections          List the sections by their first sentence.
   stop              Stop the reply being read and forget its place.
   say <text>        Speak arbitrary text now (always speaks).
-  read <file>       Read a markdown or text file aloud, from its saved place.
+  read <file>       Read a markdown or text file or a PDF, from its saved place.
+  page <n>          Play the PDF being read from page n.
   start | up        Start the speech server container (restarts with Docker).
   stop-container    Stop and remove the speech server container.
   voice <name>      Set the voice; a reply playing restarts its sentence in it.
@@ -98,6 +99,7 @@ COMMANDS
   A file is kept like a chat, and reading it gives it the controls. While it
   plays, replies are saved, not read, and sending a message does not stop it.
   read --restart <file> starts from the top, as does a file whose text changed.
+  read --page <n> <file> starts a PDF at page n. A scanned PDF is refused.
 
   For the hooks and the VS Code extension:
   new-reply <chat> <transcript>   Save a reply (on stdin); read it if focused.
@@ -562,36 +564,100 @@ cmd_test() {
 }
 
 # Reads a file aloud from its saved place, or from the top when its text has
-# changed. The file takes the focus, so the controls act on it.
-cmd_read() { # [--restart] file
-  local restart=no file path id dir
-  if [ "${1:-}" = "--restart" ]; then restart=yes; shift; fi
+# changed. The file takes the focus, so the controls act on it. A PDF's text
+# comes from pdf.py, which also lists in pages the sentence each page starts at.
+cmd_read() { # [--restart] [--page n] file
+  local restart=no page="" file path id dir kind=text stamp="" made=yes pages error start
+  while :; do
+    case "${1:-}" in
+      --restart) restart=yes; shift ;;
+      --page)    [ "$#" -ge 2 ] || die "usage: claude-can-speak read --page <n> <file>"
+                 page="$2"; shift 2 ;;
+      *)         break ;;
+    esac
+  done
   file="${1:-}"
-  [ -n "$file" ] || die "usage: claude-can-speak read [--restart] <file>"
+  [ -n "$file" ] || die "usage: claude-can-speak read [--restart] [--page <n>] <file>"
+  case "$page" in *[!0-9]*|0*) die "pick a page by its number, from 1" ;; esac
   [ -f "$file" ] || die "no such file: $file"
   path="$(realpath -- "$file")" || die "no such file: $file"
-  grep -Iq . -- "$path" || die "not a text file, or empty: $file"
+  if head -c 5 -- "$path" | grep -q '^%PDF-'; then
+    kind=pdf
+  else
+    [ -z "$page" ] || die "only a PDF has pages: $file"
+    grep -Iq . -- "$path" || die "not a text file or a PDF, or empty: $file"
+  fi
   server_up || die "speech server not reachable at $CCS_URL; run: claude-can-speak start"
   id="file-$(printf '%s' "$path" | sha1sum | cut -c1-16)"
   dir="$CHATS/$id"
   mkdir -p "$dir"
   lock_playback
-  python3 "$LIBEXEC/clean.py" <"$path" >"$dir/reply.new" 2>>"$LOG"
-  if ! grep -q . "$dir/reply.new"; then
-    rm -f "$dir/reply.new"
+  if [ "$kind" = pdf ]; then
+    # A long PDF takes seconds to turn into text, so its text is kept while
+    # the file's size and date stay as stamp recorded them.
+    stamp="$(stat -c '%s %Y' -- "$path")"
+    if [ "$(cat "$dir/stamp" 2>/dev/null)" = "$stamp" ] && [ -f "$dir/reply.txt" ] && [ -f "$dir/pages" ]; then
+      made=no
+    elif ! error="$(python3 "$LIBEXEC/pdf.py" "$path" "$dir/pages.new" 2>&1 >"$dir/reply.new")"; then
+      rm -f "$dir/reply.new" "$dir/pages.new"
+      error="${error##*$'\n'}"
+      die "can't read $file: ${error#pdf.py: }"
+    fi
+  else
+    python3 "$LIBEXEC/clean.py" <"$path" >"$dir/reply.new" 2>>"$LOG"
+    rm -f "$dir/pages" "$dir/stamp"
+  fi
+  if [ "$made" = yes ] && ! grep -q . "$dir/reply.new"; then
+    rm -f "$dir/reply.new" "$dir/pages.new"
     die "nothing to read in $file"
   fi
-  end_worker
-  if [ "$restart" = yes ] || ! cmp -s "$dir/reply.new" "$dir/reply.txt"; then
-    forget_position "$id"
+  if [ -n "$page" ]; then
+    pages="$dir/pages"
+    [ "$made" = no ] || pages="$dir/pages.new"
+    start="$(sed -n "${page}p" "$pages")"
+    if [ -z "$start" ]; then
+      error="pick a page from 1 to $(wc -l <"$pages")"
+      rm -f "$dir/reply.new" "$dir/pages.new"
+      die "$error"
+    fi
   fi
-  mv -f "$dir/reply.new" "$dir/reply.txt"
+  end_worker
+  if [ "$made" = yes ]; then
+    cmp -s "$dir/reply.new" "$dir/reply.txt" || forget_position "$id"
+    mv -f "$dir/reply.new" "$dir/reply.txt"
+    if [ "$kind" = pdf ]; then
+      mv -f "$dir/pages.new" "$dir/pages"
+      printf '%s\n' "$stamp" >"$dir/stamp"
+    fi
+  fi
+  [ "$restart" = no ] || forget_position "$id"
   basename -- "$path" >"$dir/title"
   touch "$dir"
   if focus_live >/dev/null; then
     write_focus "$id" "$(sed -n 2p "$FOCUS")"
   fi
-  play_from "$id" "$(saved_position "$id")"
+  play_from "$id" "${start:-$(saved_position "$id")}"
+}
+
+# The page (counted from 1) of a PDF that holds sentence $2.
+page_of() { # chat sentence
+  awk -v p="$2" '$1 <= p { n = NR } END { print n + 0 }' "$CHATS/$1/pages"
+}
+
+# Plays the PDF being read from the first sentence of page n.
+cmd_page() { # n, counted from 1
+  local chat n="${1:-}" count
+  lock_playback
+  chat="$(shown_chat)"
+  [ -n "$chat" ] || die "no PDF is being read"
+  [ -f "$CHATS/$chat/pages" ] || die "only a PDF has pages"
+  count="$(wc -l <"$CHATS/$chat/pages")"
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if [ "$n" -lt 1 ] || [ "$n" -gt "$count" ]; then
+    die "pick a page from 1 to $count"
+  fi
+  end_worker
+  play_from "$chat" "$(sed -n "${n}p" "$CHATS/$chat/pages")"
 }
 
 cmd_status() {
@@ -621,6 +687,10 @@ cmd_status() {
     focus=""
     [ "$(focus_live)" = "$chat" ] && focus=" (focused in VS Code)"
     echo "$(chat_title "$chat" | grep . || echo "$chat")$focus"
+  fi
+  if [ -n "$chat" ] && [ -f "$CHATS/$chat/pages" ]; then
+    printf 'page         : %s of %s\n' "$(page_of "$chat" "$(saved_position "$chat")")" \
+      "$(wc -l <"$CHATS/$chat/pages")"
   fi
   printf 'voice        : %s (speed %s)\n' "$VOICE" "$SPEED"
   printf 'server       : '
@@ -721,6 +791,7 @@ case "${1:-help}" in
   test)           shift; cmd_test "$@" ;;
   say)            shift; cmd_say "$@" ;;
   read)           shift; cmd_read "$@" ;;
+  page)           cmd_page "${2:-}" ;;
   stop)           cmd_stop ;;
   pause)          cmd_pause ;;
   resume)         cmd_resume "${2:-}" ;;

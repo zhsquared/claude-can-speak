@@ -12,6 +12,8 @@
 
 `claude-can-speak read <file>` runs `clean.py` on the file, saves the sentences in `chats/file-<hash of the file's path>/` with the file's name as `title`, moves the focus to that folder and starts the worker, as for a reply. While that worker runs, `new-reply` saves replies without reading them, and `typed` and `focus` leave the voice and the focus as they are.
 
+A PDF goes through `pdf.py` instead of `clean.py`. `pdftotext` gives the text; `pdf.py` joins wrapped lines into paragraphs, drops page numbers, headers, footers and stray short lines, and writes `pages`: the first sentence of each page, which `read --page` and `page` start from. `stamp` holds the PDF's size and date, so the text is made again only when the file changes.
+
 ## Playback state
 
 The CLI owns playback, and the hooks and the VS Code extension call it. The state is in `~/.config/claude-can-speak/`:
@@ -51,6 +53,6 @@ Kokoro-FastAPI, image `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, runs as the c
 - `commands/ccs.md`: the `/read-aloud:ccs` command.
 - `vscode/`: the VS Code extension with the status bar controls.
 - `bin/claude-can-speak`: the CLI, on the `PATH` of Claude's Bash tool while the plugin is enabled.
-- `lib/claude-can-speak/`: the hooks, the worker, `clean.py`, `stream.py` and `mpris.py` (the [media keys](media-keys.md) player).
+- `lib/claude-can-speak/`: the hooks, the worker, `clean.py`, `pdf.py`, `stream.py` and `mpris.py` (the [media keys](media-keys.md) player).
 
 Because the marketplace is a local folder, Claude Code reads the plugin straight from the clone. Edits take effect at the next session start or after `/reload-plugins`.

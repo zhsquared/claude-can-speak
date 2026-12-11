@@ -69,6 +69,20 @@ claude-can-speak read --restart notes.md
 - Once the file is paused, sending a message or switching to a Claude tab in VS Code hands the controls to that chat. `read` the file again to go on.
 - In VS Code, the [status bar extension](vscode.md#read-a-file) has a button and commands for the open file.
 
+### PDFs
+
+```sh
+claude-can-speak read paper.pdf
+claude-can-speak read --page 37 book.pdf
+claude-can-speak page 40
+```
+
+- `read` takes a PDF too; it needs `pdftotext` (package `poppler-utils`). The whole PDF is one text, so its place is kept like any file's.
+- `read --page <n>` starts at page n, and `page <n>` jumps there while the PDF is the file being read. Pages count from the PDF's first page, as a PDF viewer numbers them. `claude-can-speak status` shows the page.
+- Wrapped lines are joined; page numbers, headers and footers, and stray short lines such as figure labels are left out. Equations, tables and reference lists are read as they come out of the PDF, which is rough.
+- A scanned or handwritten PDF is refused: it needs OCR first.
+- A long book takes about 10 s the first time; its text is then kept until the file changes.
+
 ## Stop speech
 
 - Send your next message: the voice stops as soon as you submit it, unless a file is being read.
