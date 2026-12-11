@@ -544,6 +544,10 @@ cmd_state() {
   fi
   echo "section_text=$(sed '/^$/d' "$CHATS/$chat/reply.txt" | sed -n "$(($(section_start "$chat" "$sec") + 1))p")"
   echo "title=$(chat_title "$chat")"
+  if [ -f "$CHATS/$chat/pages" ]; then
+    echo "page_count=$(wc -l <"$CHATS/$chat/pages")"
+    echo "page=$(page_of "$chat" "$pos")"
+  fi
 }
 
 cmd_say() {

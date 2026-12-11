@@ -2,7 +2,7 @@
   "name": "read-aloud",
   "displayName": "Read Aloud",
   "description": "Status bar controls for the read-aloud Claude Code plugin: on/off, play/pause, sections, speed and voice, following the focused Claude chat, and reading the open file aloud.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "zhsquared",
   "private": true,
   "license": "MIT",
@@ -77,20 +77,25 @@
         "command": "readAloud.readFileFromStart",
         "title": "Read This File from the Start",
         "category": "Read Aloud"
+      },
+      {
+        "command": "readAloud.goToPage",
+        "title": "Go to Page…",
+        "category": "Read Aloud"
       }
     ],
     "menus": {
       "editor/title": [
         {
           "command": "readAloud.readFile",
-          "when": "resourceLangId == markdown || markdownPreviewFocus",
+          "when": "resourceLangId == markdown || markdownPreviewFocus || resourceExtname == .pdf",
           "group": "navigation"
         }
       ],
       "explorer/context": [
         {
           "command": "readAloud.readFile",
-          "when": "resourceLangId == markdown",
+          "when": "resourceLangId == markdown || resourceExtname == .pdf",
           "group": "navigation@90"
         }
       ]

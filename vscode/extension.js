@@ -27,8 +27,11 @@ function cliPath() {
 }
 
 function run(...args) {
+  // A long PDF takes over 10 s to turn into text the first time it is read,
+  // and a book's section list is over the default 1 MB of output.
+  const timeout = args[0] === 'read' ? 60000 : 10000;
   return new Promise((resolve, reject) => {
-    execFile(cliPath(), args, { timeout: 10000 }, (err, stdout, stderr) => {
+    execFile(cliPath(), args, { timeout, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim()));
       else resolve(stdout);
     });
@@ -49,11 +52,11 @@ function short(text, max = 60) {
 }
 
 function render() {
-  const { power, back, play, next, section, speed, voice } = items;
+  const { power, back, play, next, section, page, speed, voice } = items;
   if (cliError) {
     power.text = '$(warning) Read Aloud';
     power.tooltip = `${cliError}\nSet readAloud.cliPath to the claude-can-speak CLI.`;
-    for (const item of [back, play, next, section, speed, voice]) item.hide();
+    for (const item of [back, play, next, section, page, speed, voice]) item.hide();
     return;
   }
   const on = state.speech === 'on';
@@ -83,6 +86,15 @@ function render() {
   }
   section.text = `$(list-flat) ${sec || 1}/${count}`;
   section.tooltip = `Section ${sec || 1} of ${count}: "${short(state.section_text || '')}". Click to pick a section.`;
+  // Only a PDF has pages.
+  const pages = Number(state.page_count || 0);
+  if (pages > 0) {
+    page.text = `$(book) ${state.page || 1}/${pages}`;
+    page.tooltip = `Page ${state.page || 1} of ${pages}. Click to go to a page.`;
+    page.show();
+  } else {
+    page.hide();
+  }
 
   if (state.playing === 'yes') {
     play.text = '$(debug-pause)';
@@ -194,7 +206,24 @@ function readFile(uri, restart) {
   if (doc && doc.isDirty) {
     vscode.window.showInformationMessage('Read Aloud: reading the saved file; unsaved changes are not read.');
   }
-  command('read', ...(restart ? ['--restart'] : []), file.fsPath);
+  vscode.window.setStatusBarMessage(
+    `Read Aloud: preparing ${path.basename(file.fsPath)}…`,
+    command('read', ...(restart ? ['--restart'] : []), file.fsPath));
+}
+
+async function goToPage() {
+  const pages = Number(state.page_count || 0);
+  if (!pages) {
+    vscode.window.showWarningMessage('Read Aloud: no PDF is being read.');
+    return;
+  }
+  const inRange = (v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= pages;
+  const value = await vscode.window.showInputBox({
+    prompt: `Read from page (1 to ${pages})`,
+    value: String(state.page || 1),
+    validateInput: (v) => (inRange(v) ? undefined : `A page from 1 to ${pages}`),
+  });
+  if (value) command('page', value);
 }
 
 async function pickSection() {
@@ -272,6 +301,7 @@ function activate(context) {
   items.play = statusItem('readAloud.play', 'Read Aloud: Play or Pause', 104, 'readAloud.playPause');
   items.next = statusItem('readAloud.next', 'Read Aloud: Next Section', 103, 'readAloud.next');
   items.section = statusItem('readAloud.section', 'Read Aloud: Section', 102, 'readAloud.pickSection');
+  items.page = statusItem('readAloud.page', 'Read Aloud: Page', 101.5, 'readAloud.goToPage');
   items.speed = statusItem('readAloud.speed', 'Read Aloud: Speed', 101, 'readAloud.pickSpeed');
   items.voice = statusItem('readAloud.voice', 'Read Aloud: Voice', 100, 'readAloud.pickVoice');
   items.back.text = '$(chevron-left)';
@@ -295,6 +325,7 @@ function activate(context) {
     vscode.commands.registerCommand('readAloud.slower', () => command('speed', '-0.1')),
     vscode.commands.registerCommand('readAloud.readFile', (uri) => readFile(uri, false)),
     vscode.commands.registerCommand('readAloud.readFileFromStart', (uri) => readFile(uri, true)),
+    vscode.commands.registerCommand('readAloud.goToPage', goToPage),
     vscode.window.tabGroups.onDidChangeTabs(reportFocus),
     vscode.window.tabGroups.onDidChangeTabGroups(reportFocus),
     vscode.window.onDidChangeWindowState((e) => {
