@@ -283,9 +283,16 @@ chat_title() { # chat
   local dir="$CHATS/$1" transcript
   transcript="$(cat "$dir/transcript" 2>/dev/null)"
   if [ -f "$transcript" ] && ! [ "$dir/title" -nt "$transcript" ]; then
-    grep -E '"type":"(custom|ai)-title"' "$transcript" 2>/dev/null | jq -rs '
-      (map(select(.type == "custom-title")) | last | .customTitle)
-      // (map(select(.type == "ai-title")) | last | .aiTitle) // ""' \
+    grep -E '"type":"(custom|ai)-title"' "$transcript" 2>/dev/null | python3 -c '
+import json, sys
+last = {}
+for line in sys.stdin:
+    entry = json.loads(line)
+    last[entry["type"]] = entry
+title = last.get("custom-title", {}).get("customTitle")
+if title in (None, False):
+    title = last.get("ai-title", {}).get("aiTitle")
+print("" if title in (None, False) else title)' \
       >"$dir/title.tmp" 2>/dev/null && mv -f "$dir/title.tmp" "$dir/title"
   fi
   cat "$dir/title" 2>/dev/null

@@ -7,7 +7,9 @@
 set -uo pipefail
 
 PAYLOAD="$(cat)"
-CHAT="$(printf '%s' "$PAYLOAD" | jq -r '.session_id // empty' 2>/dev/null)"
+CHAT="$(printf '%s' "$PAYLOAD" | python3 -c '
+import json, sys
+print(json.load(sys.stdin).get("session_id") or "")' 2>/dev/null)"
 CLI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../bin/claude-can-speak"
 # `typed` also makes this chat the focused one while VS Code is open.
 if [ -n "$CHAT" ]; then
