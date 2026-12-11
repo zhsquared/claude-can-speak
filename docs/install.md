@@ -5,6 +5,7 @@
 - Linux with PipeWire (`pw-play`).
 - Docker, runnable by your user without `sudo`.
 - `python3` and `curl`.
+- `pdftotext` (package `poppler-utils`), only to read PDFs.
 - Claude Code, in the terminal or the VS Code extension.
 
 ## Steps

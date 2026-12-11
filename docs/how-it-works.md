@@ -12,6 +12,8 @@
 
 `claude-can-speak read <file>` runs `clean.py` on the file, saves the sentences in `chats/file-<hash of the file's path>/` with the file's name as `title`, moves the focus to that folder and starts the worker, as for a reply. While that worker runs, `new-reply` saves replies without reading them, and `typed` and `focus` leave the voice and the focus as they are.
 
+A PDF goes through `pdf.py` instead of `clean.py`. `pdftotext` gives the text; `pdf.py` joins wrapped lines into paragraphs, drops page numbers, headers, footers and stray short lines, and writes `pages`: the first sentence of each page, which `read --page` and `page` start from. `stamp` holds the PDF's size and date, so the text is made again only when the file changes.
+
 ## Playback state
 
 The CLI owns playback, and the hooks and the VS Code extension call it. The state is in `~/.config/claude-can-speak/`:
@@ -29,7 +31,7 @@ The CLI owns playback, and the hooks and the VS Code extension call it. The stat
 
 ## Saved audio
 
-`stream.py` saves each sentence's audio once it has arrived whole, in `~/.cache/claude-can-speak/<session id>/`, one file per sentence text, voice and speed. The next time that sentence plays (replay, resume, back, a section), it comes from disk and starts in about 0.05 s instead of about 1 s. Audio is made only while a reply is being read: `stream.py` fetches the rest of the reply ahead, about twice as fast as it is read, so jumping ahead is instant once that part has arrived. A sentence cut short by a pause isn't saved. A chat's new reply deletes its old audio, and only the 10 chats played most recently keep theirs.
+`stream.py` saves each sentence's audio once it has arrived whole, in `~/.cache/claude-can-speak/<session id>/`, one file per sentence text, voice and speed. The next time that sentence plays (replay, resume, back, a section), it comes from disk and starts in about 0.05 s instead of about 1 s. Audio is made only while a reply is being read: `stream.py` fetches ahead, about twice as fast as the reply is read, until about a minute of audio is waiting, so a jump within that minute is instant. A sentence cut short by a pause isn't saved. A chat's new reply deletes its old audio, only the 10 chats played most recently keep theirs, and each of those keeps its newest 100 MB (about 35 minutes), which matters for a long file.
 
 Playing means the recorded worker is alive; paused means a chat keeps `position` with no worker; stopped means neither. `pause` keeps `position`, `stop` deletes it, and the worker deletes it when it reads to the end. Playback commands hold a lock on `playback.lock`, so two clicks at once can't start two workers.
 
@@ -51,6 +53,6 @@ Kokoro-FastAPI, image `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, runs as the c
 - `commands/ccs.md`: the `/read-aloud:ccs` command.
 - `vscode/`: the VS Code extension with the status bar controls.
 - `bin/claude-can-speak`: the CLI, on the `PATH` of Claude's Bash tool while the plugin is enabled.
-- `lib/claude-can-speak/`: the hooks, the worker, `clean.py`, `stream.py` and `mpris.py` (the [media keys](media-keys.md) player).
+- `lib/claude-can-speak/`: the hooks, the worker, `clean.py`, `pdf.py`, `stream.py` and `mpris.py` (the [media keys](media-keys.md) player).
 
 Because the marketplace is a local folder, Claude Code reads the plugin straight from the clone. Edits take effect at the next session start or after `/reload-plugins`.

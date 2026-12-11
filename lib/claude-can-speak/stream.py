@@ -8,7 +8,9 @@ is one request, so the first sound waits for one sentence, not the whole reply.
 Blank lines are skipped. With a position file, speech starts at sentence
 <start> (counted from 0, blank lines not counted) and the file holds the number
 of the sentence being written. With an audio dir, each sentence's audio is
-saved there once fetched whole, and played from there the next time.
+saved there once fetched whole, and played from there the next time. Fetching
+stays about a minute ahead of the sound, and the audio dir keeps its newest
+100 MB, so a long text fills neither memory nor the disk.
 """
 import fcntl
 import hashlib
@@ -18,6 +20,44 @@ import queue
 import sys
 import threading
 import urllib.request
+
+# A second of audio is 48,000 bytes: 24 kHz, 16-bit, mono.
+AHEAD_MAX = 60 * 48000
+SAVED_MAX = 100 << 20
+
+
+class Held:
+    """Counts the audio fetched and not yet written to the player."""
+
+    def __init__(self):
+        self.size = 0
+        self.changed = threading.Condition()
+
+    def add(self, n):
+        """Waits until less than AHEAD_MAX is held, then counts n more bytes."""
+        with self.changed:
+            self.changed.wait_for(lambda: self.size < AHEAD_MAX)
+            self.size += n
+
+    def remove(self, n):
+        with self.changed:
+            self.size -= n
+            self.changed.notify()
+
+
+def trim_saved(audio_dir):
+    """Deletes the oldest saved sentences while the dir holds over SAVED_MAX."""
+    files = []
+    for entry in os.scandir(audio_dir):
+        if entry.name.endswith(".pcm"):
+            stat = entry.stat()
+            files.append((stat.st_mtime, stat.st_size, entry.path))
+    total = sum(size for _, size, _ in files)
+    for _, size, path in sorted(files):
+        if total <= SAVED_MAX:
+            break
+        os.remove(path)
+        total -= size
 
 
 def saved_path(audio_dir, voice, speed, line):
@@ -59,7 +99,11 @@ def fetch_one(url, voice, speed, line, put, path):
             os.remove(tmp)
 
 
-def fetch(url, voice, speed, lines, start, chunks, audio_dir):
+def fetch(url, voice, speed, lines, start, chunks, held, audio_dir):
+    def put(i, chunk):
+        held.add(len(chunk))
+        chunks.put((i, chunk))
+
     try:
         for i in range(start, len(lines)):
             path = saved_path(audio_dir, voice, speed, lines[i]) if audio_dir else None
@@ -67,10 +111,12 @@ def fetch(url, voice, speed, lines, start, chunks, audio_dir):
                 if path and os.path.exists(path):
                     with open(path, "rb") as f:
                         while chunk := f.read(1 << 16):
-                            chunks.put((i, chunk))
+                            put(i, chunk)
                 else:
                     fetch_one(url, voice, speed, lines[i],
-                              lambda chunk, i=i: chunks.put((i, chunk)), path)
+                              lambda chunk, i=i: put(i, chunk), path)
+                    if path:
+                        trim_saved(audio_dir)
             except OSError as e:
                 print(f"stream.py: skipped {lines[i][:60]!r}: {e}", file=sys.stderr)
     finally:
@@ -105,11 +151,12 @@ def main():
     except OSError:
         pass
     chunks = queue.Queue()
+    held = Held()
     # Fetching runs ahead in its own thread: the pipe to the player blocks each
     # write until the audio plays, so fetching from this loop would hold back
     # the next request.
     threading.Thread(target=fetch,
-                     args=(url, voice, speed, lines, start, chunks, audio_dir),
+                     args=(url, voice, speed, lines, start, chunks, held, audio_dir),
                      daemon=True).start()
     current = None
     while (item := chunks.get()) is not None:
@@ -119,6 +166,7 @@ def main():
             current = i
         out.write(chunk)
         out.flush()
+        held.remove(len(chunk))
 
 
 if __name__ == "__main__":
