@@ -2,7 +2,7 @@
 // block shows what `claude-can-speak state` prints. With props.menu set, it draws that popup menu instead.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, theme, props, home, checking, nextCommand, watchFolder, window, openOverlay, closeOverlay, focused, panes } from "herdr";
+import { exec, theme, props, home, checking, nextCommand, watchFolder, window, openOverlay, closeOverlay, focused, panes, run as runCommand } from "herdr";
 
 const CLI = "claude-can-speak";
 const SPEEDS = ["0.75", "1", "1.1", "1.25", "1.5", "1.75", "2"];
@@ -40,7 +40,12 @@ export default class ReadAloud extends View {
       this.loadMenu(cx);
       return;
     }
-    this.refresh(cx);
+    // Docker restarts Kokoro after a reboot, but nothing restarts Supertonic, so the voice's engine
+    // starts with Herdr.
+    cx.spawn(async cx => {
+      await cli(["start"]).catch(() => {});
+      this.refresh(cx);
+    });
     // claude-can-speak keeps a chat focused while the process that focused it runs: here, Herdr,
     // the parent of the shell exec starts.
     cx.spawn(async () => {
@@ -56,6 +61,7 @@ export default class ReadAloud extends View {
       for (;;) {
         const c = await nextCommand();
         if (COMMANDS[c]) this.run(COMMANDS[c], cx);
+        else if (c.startsWith("voice-")) this.switchVoice(c.slice("voice-".length), cx);
       }
     });
   }
@@ -112,6 +118,23 @@ export default class ReadAloud extends View {
     });
   }
 
+  // A voice of the other engine takes a while (Kokoro loads its model), so the switch runs here,
+  // with a note in the bar, rather than in the menu's popup.
+  switchVoice(voice, cx) {
+    this.note = `Starting ${voice.startsWith("supertonic_") ? "Supertonic" : "Kokoro"} for ${voice}…`;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        await cli(["voice", voice]);
+        this.error = null;
+      } catch (e) {
+        this.error = String(e?.message ?? e).split("\n")[0];
+      }
+      this.note = null;
+      this.refresh(cx);
+    });
+  }
+
   open(menu, height) {
     openOverlay({ mod: "read-aloud", kind: "popup", width: menu === "page" ? 160 : 320, height, props: { menu } });
   }
@@ -158,11 +181,19 @@ export default class ReadAloud extends View {
       .children(this.items.map(([label, args, current], i) => div().id(`item-${i}`).flex_none().px(10).py(5).rounded(6).cursor_pointer()
         .when(Boolean(current), el => el.bg(t.selected))
         .hover(s => s.bg(t.hover))
-        // Closing the popup ends its tasks, so it closes once the command is done.
-        .on_click((_e, cx) => cx.spawn(async () => {
-          await cli(args).catch(() => {});
-          closeOverlay(props().overlay);
-        }))
+        // Closing the popup ends its tasks, so it closes once the command is done; a voice goes to
+        // the bar, since switching the engine takes a while.
+        .on_click((_e, cx) => {
+          if (args[0] === "voice") {
+            runCommand(`read-aloud.voice-${args[1]}`);
+            closeOverlay(props().overlay);
+            return;
+          }
+          cx.spawn(async () => {
+            await cli(args).catch(() => {});
+            closeOverlay(props().overlay);
+          });
+        })
         .child(div().truncate().child(label))));
   }
 
@@ -173,7 +204,8 @@ export default class ReadAloud extends View {
     const sections = Number(s.section_count) || 0, pages = Number(s.page_count) || 0;
     return h_flex().id("read-aloud").size_full().px(8).gap(2).items_center().justify_end().text_size(12).text_color(t.muted)
       .when(Boolean(this.error), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.ansi1).child(this.error)))
-      .when(!this.error && Boolean(s.title), el => el.child(div().flex_1().min_w(0).truncate().text_right().pr(6).text_color(t.dim).child(s.title)))
+      .when(!this.error && Boolean(this.note || s.title), el => el.child(div().flex_1().min_w(0).truncate().text_right().pr(6)
+        .text_color(this.note ? t.ansi3 : t.dim).child(this.note ?? s.title)))
       .child(this.button("ra-power", svg(`${ICONS}/${on ? "on" : "off"}.svg`).size(14),
         (_e, cx) => this.run([on ? "off" : "on"], cx), t, on ? "Reading replies: on" : "Reading replies: off"))
       .child(this.button("ra-back", svg(`${ICONS}/back.svg`).size(13), (_e, cx) => this.run(["back"], cx), t, "Back a section"))
