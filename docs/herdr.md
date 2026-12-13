@@ -34,7 +34,7 @@ The controls read `claude-can-speak state` again when anything in `~/.config/cla
 
 ## The Reading pane
 
-The text button (≡) opens the Reading pane beside the focused pane, and closes it again. It shows the reply (or file) being read, as it's spoken: one paragraph per section. The sentence being read has a faint highlight and the word being spoken a stronger one, and the section being read stays in view. Double-clicking a word (or selecting text) plays from its sentence (`claude-can-speak sentence <n>`).
+The text button (≡) opens the Reading pane beside the focused pane, and closes it again. It shows the reply (or file) being read, as it's spoken: one sentence a line, a gap between sections. The sentence being read has a faint highlight and the word being spoken a stronger one, and the section being read stays in view. Double-clicking anywhere on a sentence, or dragging across its text, plays from it (`claude-can-speak sentence <n>`). Herdr's text view doesn't report a double-click, so the pane counts the clicks on a sentence itself (two within 0.45 s). A very long text, such as a file, shows the sections around the one being read.
 
 The word comes from timing: `stream.py` records when each sentence starts and how long its audio is, and the pane places the word by its share of the sentence's characters. The pane redraws when the next word starts, not on a timer.
 

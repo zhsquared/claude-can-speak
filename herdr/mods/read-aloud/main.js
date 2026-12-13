@@ -183,11 +183,15 @@ export default class ReadAloud extends View {
     });
   }
 
-  // A selection (a double-clicked word, say) plays from the sentence it starts in.
-  playFrom(section, selection, cx) {
-    if (!selection?.range) return;
-    const span = section.spans.find(s => selection.range.start < s.end) ?? section.spans[section.spans.length - 1];
-    if (span) this.run(["sentence", String(span.sentence + 1)], cx);
+  // Herdr's text view doesn't report a double-click, so the pane counts clicks on a sentence itself:
+  // a second click within 0.45 s, or one the platform counts as a double, plays from it.
+  clickSentence(sentence, event, cx) {
+    const now = Date.now(), last = this.lastClick;
+    this.lastClick = { sentence, at: now };
+    if ((event?.click_count ?? 1) >= 2 || (last?.sentence === sentence && now - last.at < 450)) {
+      this.lastClick = null;
+      this.run(["sentence", String(sentence + 1)], cx);
+    }
   }
 
   // One redraw when the next word starts, rather than a timer ticking through the sentence.
@@ -203,24 +207,34 @@ export default class ReadAloud extends View {
   renderReading(t, cx) {
     const s = this.state, L = this.read.layout, now = Date.now() / 1000;
     const current = (Number(s.position) || 0) - 1;
-    let sectionIndex = -1, span = null, word = null;
-    L.sections.forEach((section, k) => {
-      const found = section.spans.find(sp => sp.sentence === current);
-      if (found) [sectionIndex, span] = [k, found];
-    });
+    const sectionIndex = L.sections.findIndex(section => section.some(each => each.sentence === current));
+    const item = sectionIndex >= 0 ? L.sections[sectionIndex].find(each => each.sentence === current) : null;
+    let word = null;
     const timing = this.timing;
-    if (s.playing === "yes" && span && timing?.sentence === current && timing.bytes) {
+    if (s.playing === "yes" && item && timing?.sentence === current && timing.bytes) {
       const seconds = timing.bytes / BYTES_PER_SECOND, elapsed = now - timing.start;
-      const md = L.sections[sectionIndex].md;
-      word = wordAt(md, span, Math.min(1, elapsed / seconds));
-      const next = nextWordAt(md, span, Math.min(1, elapsed / seconds), seconds);
-      this.redrawIn(Math.max(40, ((next ?? seconds) - elapsed) * 1000), cx);
+      const played = Math.min(1, elapsed / seconds);
+      word = wordAt(item.md, played);
+      this.redrawIn(Math.max(40, ((nextWordAt(item.md, played, seconds) ?? seconds) - elapsed) * 1000), cx);
     }
+    // A long text (a file) shows the sections around the one being read, not thousands of lines.
+    const from = L.count > 600 ? Math.max(0, sectionIndex - 10) : 0;
+    const shown = L.count > 600 ? L.sections.slice(from, Math.max(sectionIndex, 0) + 30) : L.sections;
     // The section being read stays in view; asked from render, where the list takes it.
     if (sectionIndex >= 0 && sectionIndex !== this.shownSection) {
-      this.scroll.scroll_to_item(sectionIndex);
+      this.scroll.scroll_to_item(sectionIndex - from);
       this.shownSection = sectionIndex;
     }
+    const sentence = each => {
+      let text = TextView.markdown(`reading-${each.sentence}`, each.md).raw_html(false).selectable(true)
+        .on_selection_change((selection, cx) => {
+          if (selection) this.run(["sentence", String(each.sentence + 1)], cx);
+        });
+      if (each.sentence === current) text = text.highlight_range(0, each.md.length, `${t.ansi3}2e`);
+      if (each.sentence === current && word) text = text.highlight_range(word[0], word[1], `${t.ansi3}80`);
+      return div().id(`sentence-${each.sentence}`).w_full().on_click((event, cx) => this.clickSentence(each.sentence, event, cx))
+        .child(text);
+    };
     return v_flex().id("reading").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .child(h_flex().h(32).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_none().font_medium().child("Reading"))
@@ -229,14 +243,8 @@ export default class ReadAloud extends View {
           .child(`sentence ${Math.max(1, current + 1)} of ${L.count}`))))
       .when(Boolean(this.error), el => el.child(div().px(14).py(6).text_size(12).text_color(t.ansi1).child(this.error)))
       .child(v_flex().id("reading-text").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
-        .px(18).py(14).gap(12).text_size(15)
-        .children(L.sections.map((section, k) => {
-          let text = TextView.markdown(`reading-${k}`, section.md).raw_html(false).selectable(true)
-            .on_selection_change((selection, cx) => this.playFrom(section, selection, cx));
-          if (k === sectionIndex) text = text.highlight_range(span.start, span.end, `${t.ansi3}2e`);
-          if (k === sectionIndex && word) text = text.highlight_range(word[0], word[1], `${t.ansi3}80`);
-          return text;
-        }))
+        .px(18).py(14).gap(14).text_size(15)
+        .children(shown.map((section, k) => v_flex().id(`section-${from + k}`).gap(2).children(section.map(sentence))))
         .when(L.count === 0, el => el.child(div().text_size(13).text_color(t.dim).child("Nothing to read yet in this chat"))));
   }
 
