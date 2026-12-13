@@ -56,6 +56,17 @@ Each chat keeps its own last reply and its own paused place, and one reply plays
 - Without VS Code, every reply is read.
 - `resume`, `toggle` and `replay` act on the focused chat, else on the chat whose reply came last. Give a session id to pick another: `claude-can-speak replay <session id>`.
 
+## Replies not arriving
+
+Each chat's Claude Code hook saves its replies. If the hook doesn't run (the plugin's folder moved, say), play keeps reading an older reply. `claude-can-speak status` then says so:
+
+```
+replies      : not arriving: its Claude Code hook didn't run. Run /reload-plugins
+               in that chat, then: claude-can-speak refresh
+```
+
+`/reload-plugins`, typed in that chat, makes Claude Code find the plugin again. `claude-can-speak refresh [chat]` saves the chat's newest reply from its transcript, as the hook would have, without playing it. The check reads the end of the chat's transcript: a turn that ended more than 10 seconds after the hook last ran means the hook didn't run.
+
 ## Read a file
 
 ```sh

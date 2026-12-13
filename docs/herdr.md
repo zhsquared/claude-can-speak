@@ -18,7 +18,8 @@ From the left:
 
 | Control | What it does | Terminal |
 |---|---|---|
-| The chat's title | The chat (or file) the controls act on | `claude-can-speak status` |
+| The chat's title | The chat (or file) the controls act on; in red, replies aren't arriving (below) | `claude-can-speak status` |
+| Refresh (↻) | Saves the chat's newest reply from its transcript | `claude-can-speak refresh` |
 | Speaker | Reading replies on or off | `claude-can-speak on`, `claude-can-speak off` |
 | Back, play or pause, next | The section before, play or pause, the next section | `claude-can-speak back`, `toggle`, `next` |
 | `§ 2/6` | The section; click for the sections by their first sentence | `claude-can-speak sections`, `section <n>` |
@@ -29,6 +30,10 @@ From the left:
 The controls read `claude-can-speak state` again when anything in `~/.config/claude-can-speak/` changes, and every second while playing.
 
 **Voices and engines:** the voice menu lists Kokoro's and Supertonic's voices. Picking one of the other engine switches the engine (Supertonic is the light one on the CPU); the bar says so in yellow until the new engine answers, up to half a minute for Kokoro. When Herdr starts, the controls run `claude-can-speak start`, since nothing else restarts Supertonic after a reboot (Docker restarts Kokoro).
+
+## Replies not arriving
+
+If a chat's Claude Code hook stops running (the plugin's folder moved, say), its replies stop arriving and play reads an older one. Within seconds of the chat's next turn, the title turns red: "Replies aren't arriving: run /reload-plugins in that chat, then ↻", and hovering it shows Claude Code's hook error. `/reload-plugins` in that chat fixes the hook; ↻ saves the reply it missed ([Usage](usage.md), "Replies not arriving").
 
 ## Following the focused chat
 
@@ -45,6 +50,7 @@ The controls take Herdr commands, for `~/.config/herdr-app/keys.json`:
 | `read-aloud.stop` | `claude-can-speak stop` |
 | `read-aloud.faster`, `read-aloud.slower` | speed by 0.1 |
 | `read-aloud.on`, `read-aloud.off` | reading replies on or off |
+| `read-aloud.refresh` | the refresh button |
 
 From a terminal: `herdr-app do read-aloud.toggle`.
 
