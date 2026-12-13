@@ -1,0 +1,55 @@
+# Herdr controls
+
+The [Herdr](https://herdr.dev) app has no status bar of its own. `herdr/install.py` adds one along the bottom of the window, with the read-aloud controls on the right, as the VS Code extension's status bar had them. Back to the [README](../README.md).
+
+## Install
+
+Herdr must be running:
+
+```sh
+python3 herdr/install.py
+```
+
+It copies `herdr/mods/read-aloud/` to `~/.config/herdr-app/mods/read-aloud/` and gives the layout on screen a 32 px status row at the bottom of its work column: Herdr's own `workspace-status` (machine, branch, agents) on the left, the controls on the right. Herdr replaces its own layouts on every start, so a layout of Herdr's own (`main`) is first cloned to `my-main`, which Herdr switches to. Running it again updates the controls and keeps the row.
+
+## The controls
+
+From the left:
+
+| Control | What it does | Terminal |
+|---|---|---|
+| The chat's title | The chat (or file) the controls act on | `claude-can-speak status` |
+| Speaker | Reading replies on or off | `claude-can-speak on`, `claude-can-speak off` |
+| Back, play or pause, next | The section before, play or pause, the next section | `claude-can-speak back`, `toggle`, `next` |
+| `§ 2/6` | The section; click for the sections by their first sentence | `claude-can-speak sections`, `section <n>` |
+| `p. 3/12` | While a PDF is read, the page; click for the pages | `claude-can-speak page <n>` |
+| `1.25×` | The speed; click for steps, or slower and faster by 0.1 | `claude-can-speak speed <x>` |
+| The voice | Click for the voices | `claude-can-speak voices`, `voice <name>` |
+
+The controls read `claude-can-speak state` again when anything in `~/.config/claude-can-speak/` changes, and every second while playing.
+
+## Following the focused chat
+
+A Claude chat's terminal in Herdr is titled with the chat's title. When the focused pane is a Claude chat, the controls run `claude-can-speak focus` with that title and Herdr's process, as the VS Code extension did with the focused tab: replies from other chats are saved, not read, and play acts on the focused chat. Focusing any other pane leaves the last chat focused.
+
+## Keys
+
+The controls take Herdr commands, for `~/.config/herdr-app/keys.json`:
+
+| Command | Same as |
+|---|---|
+| `read-aloud.toggle` | play or pause |
+| `read-aloud.back`, `read-aloud.next` | back, next |
+| `read-aloud.stop` | `claude-can-speak stop` |
+| `read-aloud.faster`, `read-aloud.slower` | speed by 0.1 |
+| `read-aloud.on`, `read-aloud.off` | reading replies on or off |
+
+From a terminal: `herdr-app do read-aloud.toggle`.
+
+## Uninstall
+
+Remove the `status` row from the layout file (`~/.config/herdr-app/layouts/my-main.json`), or only its `status-read-aloud` block, then:
+
+```sh
+rm -r ~/.config/herdr-app/mods/read-aloud
+```
