@@ -62,11 +62,9 @@ Measured on the Fold 8 at speed 1.25, with Termux behind another app:
 
    `proot-distro` ends every process of a login session when that session closes. Started from code-server's terminal, the server runs as long as code-server does; started from a separate `proot-distro login`, it stops when that shell exits.
 
-6. Install the VS Code extension into code-server, then reload the window (Command Palette, `Developer: Reload Window`):
+6. Install the VS Code extension into code-server, then reload the window (Command Palette, `Developer: Reload Window`). The phone's Ubuntu has no `npx`, so package it on a computer that has Node, in the clone's `vscode` folder (`npx --yes @vscode/vsce package`), copy `read-aloud-0.6.0.vsix` to the phone, and install it there:
 
    ```sh
-   cd vscode
-   npx --yes @vscode/vsce package
    code-server --install-extension read-aloud-0.6.0.vsix
    ```
 
