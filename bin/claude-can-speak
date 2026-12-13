@@ -33,6 +33,8 @@ FOCUS="$CCS_HOME/focus"
 LAST_CHAT="$CCS_HOME/last-chat"
 MPRIS_PID="$CCS_HOME/mpris.pid"
 SERVER_PID="$CCS_HOME/server.pid"
+KOKORO_VOICES="$CCS_HOME/kokoro-voices.json"
+SHERPA_UNIT="claude-can-speak-sherpa"
 AUDIO_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/claude-can-speak"
 LOG="$CCS_HOME/claude-can-speak.log"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
@@ -43,9 +45,8 @@ mkdir -p "$CCS_HOME" 2>/dev/null || true
 
 # Defaults; config.env overrides.
 CCS_URL="${CCS_URL:-http://127.0.0.1:8880}"; VOICE="af_heart"; SPEED="1.0"
-# Where Docker can't run (Ubuntu in Termux on Android), CCS_ENGINE="sherpa"
-# serves Supertonic through sherpa-onnx in place of the Kokoro container.
-CCS_ENGINE="docker"
+# The voice picks the engine (engine_of): Supertonic's voices run on sherpa-onnx,
+# the others on Kokoro in its container. One engine serves CCS_URL at a time.
 CCS_SHERPA_PYTHON="$HOME/.local/opt/sherpa-onnx-2.0.3/bin/python"
 CCS_SHERPA_MODEL="$HOME/.local/opt/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
 CCS_SHERPA_VOICES="F5,F1"
@@ -91,13 +92,16 @@ COMMANDS
   say <text>        Speak arbitrary text now (always speaks).
   read <file>       Read a markdown or text file or a PDF, from its saved place.
   page <n>          Play the PDF being read from page n.
-  start | up        Start the speech server: the Kokoro container (restarts
-                    with Docker), or with CCS_ENGINE=sherpa the Supertonic one.
+  start | up        Start the speech server for the voice: Supertonic for a
+                    supertonic_ voice, else the Kokoro container (restarts with
+                    Docker). The other engine stops first: both use one port.
   stop-server       Stop the speech server; with Docker, remove its container.
                     (stop-container is the same command.)
   voice <name>      Set the voice; a reply playing restarts its sentence in it.
+                    A voice of the other engine switches the engine.
   speed [x]         Show or set the speed (0.25 to 4); +0.1 or -0.1 steps it.
-  voices            List the server's graded English voices, best first.
+  voices            List the voices: Kokoro's graded English ones, best first,
+                    then Supertonic's.
   help | --help     This text.
 
   A chat is a Claude Code session id. Without one, resume, toggle and replay
@@ -144,27 +148,96 @@ server_pid() {
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && echo "$pid"
 }
 
-# The Supertonic server runs detached, like a reply's worker. Under
+# Supertonic's voices (supertonic_f5 and so on) run on sherpa-onnx; every other
+# voice is Kokoro's.
+engine_of() { # voice
+  case "$1" in supertonic_*) echo sherpa ;; *) echo docker ;; esac
+}
+
+engine_name() { # engine
+  if [ "$1" = sherpa ]; then echo Supertonic; else echo Kokoro; fi
+}
+
+container_running() {
+  command -v docker >/dev/null 2>&1 \
+    && docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true
+}
+
+# The engine serving CCS_URL now, if any.
+running_engine() {
+  if server_pid >/dev/null; then echo sherpa
+  elif container_running; then echo docker
+  else return 1
+  fi
+}
+
+# Fails, before anything is stopped, when an engine can't start here.
+check_engine() { # engine
+  if [ "$1" = sherpa ]; then
+    [ -x "$CCS_SHERPA_PYTHON" ] || die "no sherpa-onnx Python at $CCS_SHERPA_PYTHON (see docs/phone.md)"
+    [ -d "$CCS_SHERPA_MODEL" ] || die "no Supertonic model at $CCS_SHERPA_MODEL (see docs/phone.md)"
+  else
+    require_docker
+  fi
+}
+
+# Stops an engine and waits for it to let go of the port the other is about to
+# take. Kokoro's container is stopped, not removed, so switching back is quick.
+stop_engine() { # engine
+  local pid
+  if [ "$1" = sherpa ]; then
+    if pid="$(server_pid)"; then
+      kill "$pid" 2>/dev/null
+      for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+    fi
+    rm -f "$SERVER_PID"
+  else
+    docker stop "$CONTAINER" >/dev/null 2>&1 || true
+  fi
+}
+
+# Waits up to a minute for the server to answer: Kokoro loads its model as its
+# container starts.
+wait_ready() {
+  for _ in $(seq 240); do server_up && return 0; sleep 0.25; done
+  return 1
+}
+
+# Under systemd the Supertonic server gets a user unit of its own, so it outlives
+# whatever started it: systemd-oomd ends an app's whole scope at once. Elsewhere
+# (proot on the phone) it runs detached, like a reply's worker, and under
 # proot-distro it still ends with the login session that started it.
 start_sherpa() {
-  local pid
+  local pid args
   if pid="$(server_pid)"; then
     echo "Supertonic server already running (pid $pid)"; return 0
   fi
-  [ -x "$CCS_SHERPA_PYTHON" ] || die "no sherpa-onnx Python at $CCS_SHERPA_PYTHON (see docs/phone.md)"
-  [ -d "$CCS_SHERPA_MODEL" ] || die "no Supertonic model at $CCS_SHERPA_MODEL (see docs/phone.md)"
-  setsid "$CCS_SHERPA_PYTHON" "$LIBEXEC/sherpa_server.py" "$CCS_SHERPA_MODEL" \
-    --port "${CCS_URL##*:}" --voices "$CCS_SHERPA_VOICES" \
-    </dev/null >/dev/null 2>>"$LOG" 9>&- &
-  printf '%s' "$!" >"$SERVER_PID"
+  check_engine sherpa
+  args=("$CCS_SHERPA_PYTHON" "$LIBEXEC/sherpa_server.py" "$CCS_SHERPA_MODEL"
+    --port "${CCS_URL##*:}" --voices "$CCS_SHERPA_VOICES")
+  if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    systemctl --user reset-failed "$SHERPA_UNIT" >/dev/null 2>&1 || true
+    systemd-run --user --quiet --collect --unit "$SHERPA_UNIT" \
+      -p StandardError="append:$LOG" "${args[@]}" 9>&- \
+      || die "systemd-run couldn't start the Supertonic server"
+    pid="$(systemctl --user show -p MainPID --value "$SHERPA_UNIT")"
+  else
+    setsid "${args[@]}" </dev/null >/dev/null 2>>"$LOG" 9>&- &
+    pid="$!"
+  fi
+  printf '%s' "$pid" >"$SERVER_PID"
   echo "started the Supertonic server; ready at $CCS_URL in a few seconds"
 }
 
-cmd_start() {
-  if [ "$CCS_ENGINE" = sherpa ]; then start_sherpa; return; fi
-  require_docker
-  if docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true; then
+start_docker() {
+  check_engine docker
+  if container_running; then
     echo "container $CONTAINER already running"; return 0
+  fi
+  # A container a switch to Supertonic stopped starts again as it was.
+  if [ "$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null)" = "$IMAGE" ] \
+    && docker start "$CONTAINER" >/dev/null 2>&1; then
+    echo "started $CONTAINER again; ready at $CCS_URL in a few seconds"; return 0
   fi
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker run -d --name "$CONTAINER" --restart unless-stopped \
@@ -172,19 +245,31 @@ cmd_start() {
     && echo "started $CONTAINER ($IMAGE); ready at $CCS_URL in a few seconds"
 }
 
-cmd_stop_server() {
-  local pid
-  if [ "$CCS_ENGINE" = sherpa ]; then
-    if pid="$(server_pid)"; then
-      kill "$pid" && echo "stopped the Supertonic server"
-    else
-      echo "no server to stop"
-    fi
-    rm -f "$SERVER_PID"
-    return 0
+# Starts the voice's engine, stopping the other first: both serve CCS_URL.
+cmd_start() {
+  local want
+  want="$(engine_of "$VOICE")"
+  check_engine "$want"
+  if [ "$want" = sherpa ]; then
+    if container_running; then stop_engine docker; fi
+    start_sherpa
+  else
+    if server_pid >/dev/null; then stop_engine sherpa; fi
+    start_docker
   fi
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 && echo "removed $CONTAINER" \
-    || echo "no container to remove"
+}
+
+cmd_stop_server() {
+  local stopped=""
+  if server_pid >/dev/null; then
+    stop_engine sherpa
+    echo "stopped the Supertonic server"; stopped=1
+  fi
+  if command -v docker >/dev/null 2>&1 && docker inspect "$CONTAINER" >/dev/null 2>&1; then
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 && echo "removed $CONTAINER"; stopped=1
+  fi
+  [ -n "$stopped" ] || echo "no server to stop"
+  rm -f "$SERVER_PID"
 }
 
 # Each chat (Claude Code session) keeps its last reply in chats/<id>/:
@@ -729,7 +814,7 @@ cmd_status() {
   else
     echo "off (replies saved, not read; 'claude-can-speak on' to read them)"
   fi
-  local chat focus pid
+  local chat focus
   printf 'playback     : '
   if chat="$(playing_chat)"; then
     echo "playing sentence $(($(saved_position "$chat") + 1)) of $(sentence_count "$chat")"
@@ -753,17 +838,15 @@ cmd_status() {
     printf 'page         : %s of %s\n' "$(page_of "$chat" "$(saved_position "$chat")")" \
       "$(wc -l <"$CHATS/$chat/pages")"
   fi
-  printf 'voice        : %s (speed %s)\n' "$VOICE" "$SPEED"
+  printf 'voice        : %s (%s, speed %s)\n' "$VOICE" "$(engine_name "$(engine_of "$VOICE")")" "$SPEED"
   printf 'server       : '
   server_up && echo "$CCS_URL ready" || echo "$CCS_URL not reachable (run: start)"
-  if [ "$CCS_ENGINE" = sherpa ]; then
-    printf 'engine       : Supertonic through sherpa-onnx, '
-    if pid="$(server_pid)"; then echo "pid $pid"; else echo "not running (run: start)"; fi
-  else
-    printf 'container    : '
-    docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true \
-      && echo "$CONTAINER running ($IMAGE)" || echo "$CONTAINER not running"
-  fi
+  printf 'engine       : '
+  case "$(running_engine)" in
+    sherpa) echo "Supertonic through sherpa-onnx, pid $(server_pid)" ;;
+    docker) echo "Kokoro in container $CONTAINER ($IMAGE)" ;;
+    *) echo "none running (run: start)" ;;
+  esac
 }
 
 _set_config() { # key value
@@ -786,23 +869,26 @@ restart_sentence() {
 }
 
 # A voice applies from the next request, so a reply playing restarts its
-# current sentence in it, as with speed.
+# current sentence in it, as with speed. A voice of the other engine switches
+# the engine first: the reply pauses, since stopping a server cuts its sentence
+# short, and resumes in the new voice once the new server answers.
 cmd_voice() { # name
-  local name="${1:-}" known
+  local name="${1:-}" engine playing=""
   case "$name" in
     ''|*[!a-z0-9_]*) die "usage: claude-can-speak voice <name> (see: claude-can-speak voices)" ;;
   esac
-  if known="$(curl -sf --max-time 3 "$CCS_URL/v1/audio/voices")"; then
-    printf '%s' "$known" | python3 -c '
-import json, sys
-voices = json.load(sys.stdin)["voices"]
-sys.exit(0 if any(v["id"] == sys.argv[1] for v in voices) else 1)' "$name" \
-      || die "the server has no voice '$name' (see: claude-can-speak voices)"
+  voice_known "$name" || die "no voice '$name' (see: claude-can-speak voices)"
+  engine="$(engine_of "$name")"
+  if [ "$(running_engine)" != "$engine" ]; then
+    check_engine "$engine"
+    if playing="$(playing_chat)"; then cmd_pause >/dev/null; fi
+    VOICE="$name" cmd_start >/dev/null
+    wait_ready || die "the $(engine_name "$engine") server didn't answer at $CCS_URL; see $LOG"
   fi
   _set_config VOICE "$name"
   VOICE="$name"
-  restart_sentence
-  echo "voice set to $name"
+  if [ -n "$playing" ]; then cmd_resume "$playing" >/dev/null; else restart_sentence; fi
+  echo "voice set to $name ($(engine_name "$engine"))"
 }
 
 # A speed applies from the next request, and stream.py fetches ahead, so a
@@ -822,24 +908,53 @@ cmd_speed() { # x, or +0.1 / -0.1 from the current speed
   echo "speed $new"
 }
 
-# The server's voices, best first: name, grade and kind, tab-separated. From
-# Kokoro, the English voices that carry a quality grade (the ungraded ones are
-# older or community voices); from a server that grades none, all of them.
-cmd_voices() {
+# Kokoro's voices as its server lists them (JSON), where Docker runs: read from
+# the server while it runs, and saved for while Supertonic does.
+kokoro_voice_list() {
   local json
-  json="$(curl -sf --max-time 3 "$CCS_URL/v1/audio/voices")" \
-    || die "speech server not reachable at $CCS_URL; run: claude-can-speak start"
-  printf '%s' "$json" | python3 -c '
+  command -v docker >/dev/null 2>&1 || return 1
+  if [ "$(running_engine)" = docker ] && json="$(curl -sf --max-time 3 "$CCS_URL/v1/audio/voices")"; then
+    printf '%s' "$json" >"$KOKORO_VOICES"
+  fi
+  [ -f "$KOKORO_VOICES" ] && cat "$KOKORO_VOICES"
+}
+
+# Succeeds for a voice an engine here has, Kokoro's ungraded ones included. With
+# no Kokoro list yet, a Kokoro name passes, and its server judges it.
+voice_known() { # name
+  local json
+  case "$1" in
+    supertonic_*) [[ ",${CCS_SHERPA_VOICES,,}," == *",${1#supertonic_},"* ]] ;;
+    *)
+      json="$(kokoro_voice_list)" || return 0
+      printf '%s' "$json" | python3 -c '
+import json, sys
+sys.exit(0 if any(v["id"] == sys.argv[1] for v in json.load(sys.stdin)["voices"]) else 1)' "$1" ;;
+  esac
+}
+
+# The voices, best first: name, grade and kind, tab-separated. Kokoro's graded
+# English voices (the ungraded ones are older or community voices), then
+# Supertonic's, from CCS_SHERPA_VOICES. Each engine is listed only where it can run.
+cmd_voices() {
+  local json v
+  if json="$(kokoro_voice_list)"; then
+    printf '%s' "$json" | python3 -c '
 import json, re, sys
 ranks = ["A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F+", "F", "F-"]
 kinds = {"af": "US female", "am": "US male", "bf": "British female", "bm": "British male"}
 voices = json.load(sys.stdin)["voices"]
 graded = [v for v in voices if re.match("[ab][fm]_", v["id"]) and v.get("overall_grade")]
 for v in sorted(graded, key=lambda v: (ranks.index(v["overall_grade"]) if v["overall_grade"] in ranks else 99, v["id"])):
-    print("%s\t%s\t%s" % (v["id"], v["overall_grade"], kinds[v["id"][:2]]))
-if not graded:
-    for v in voices:
-        print("%s\t\t" % v["id"])'
+    print("%s\t%s\tKokoro, %s" % (v["id"], v["overall_grade"], kinds[v["id"][:2]]))'
+  fi
+  if [ -x "$CCS_SHERPA_PYTHON" ] && [ -d "$CCS_SHERPA_MODEL" ]; then
+    for v in ${CCS_SHERPA_VOICES//,/ }; do
+      case "$v" in F*) printf 'supertonic_%s\t\tSupertonic, female\n' "${v,,}" ;;
+        *) printf 'supertonic_%s\t\tSupertonic, male\n' "${v,,}" ;;
+      esac
+    done
+  fi
 }
 
 cmd_on() {
