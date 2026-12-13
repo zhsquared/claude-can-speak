@@ -24,10 +24,12 @@
    until curl -sf http://127.0.0.1:8880/health; do sleep 1; done
    ```
 
-3. Add the marketplace and install the plugin at user scope, which covers the terminal and VS Code.
+3. Add the marketplace through a fixed link to the clone, and install the plugin at user scope, which covers the terminal and VS Code. Claude Code runs the plugin from the marketplace's folder, and a running chat keeps that path: if the folder moves, its hooks stop running. With the link, a move only means pointing the link at the new place (`ln -sfn <new folder> ~/.local/share/claude-can-speak/plugin`).
 
    ```sh
-   claude plugin marketplace add "$PWD"
+   mkdir -p ~/.local/share/claude-can-speak
+   ln -s "$PWD" ~/.local/share/claude-can-speak/plugin
+   claude plugin marketplace add ~/.local/share/claude-can-speak/plugin
    claude plugin install read-aloud@zhsquared
    ```
 
@@ -38,7 +40,7 @@
 4. Put the CLI on the terminal's `PATH`. Claude's Bash tool already has it while the plugin is enabled.
 
    ```sh
-   ln -s "$PWD/bin/claude-can-speak" ~/.local/bin/claude-can-speak
+   ln -s ~/.local/share/claude-can-speak/plugin/bin/claude-can-speak ~/.local/bin/claude-can-speak
    ```
 
 5. Turn speech on and hear a sample.

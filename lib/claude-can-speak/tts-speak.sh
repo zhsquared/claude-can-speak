@@ -41,6 +41,19 @@ field() {
       2>/dev/null
   fi
 }
+CHAT="$(field session_id)"
+TRANSCRIPT="$(field transcript_path)"
+
+# The turn is noted as handled before anything below can skip it, so the
+# controls can tell a reply with nothing to read from a hook that never ran
+# (claude-can-speak state, "stale").
+case "$CHAT" in
+  ''|*[!A-Za-z0-9_-]*) ;;
+  *) mkdir -p "$CCS_HOME/chats/$CHAT" 2>/dev/null \
+       && touch "$CCS_HOME/chats/$CHAT/heard" \
+       && printf '%s\n' "$TRANSCRIPT" >"$CCS_HOME/chats/$CHAT/transcript" ;;
+esac
+
 TEXT="$(field last_assistant_message)"
 [ -n "$TEXT" ] || { log "no last_assistant_message; silent"; exit 0; }
 
@@ -57,8 +70,7 @@ CLEAN="$(printf '%s' "$TEXT" | python3 "$CLEAN_PY" 2>>"$LOG")"
 # --- Save, and read if this chat may speak -------------------------------
 # The CLI owns playback: `new-reply` saves the reply under its chat and, when
 # it should be read, starts a detached worker, so the hook returns at once.
-CHAT="$(field session_id)"
 printf '%s\n' "$CLEAN" \
   | "$SELF_DIR/../../bin/claude-can-speak" new-reply "${CHAT:-default}" \
-      "$(field transcript_path)" >/dev/null 2>>"$LOG"
+      "$TRANSCRIPT" >/dev/null 2>>"$LOG"
 exit 0

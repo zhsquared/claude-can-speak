@@ -116,6 +116,8 @@ COMMANDS
 
   For the hooks and the VS Code extension:
   new-reply <chat> <transcript>   Save a reply (on stdin); read it if focused.
+  refresh [chat]    Save a chat's newest reply from its transcript, for replies
+                    its hook missed. It doesn't play.
   typed <chat>                    A message was sent in this chat.
   focus <tab label> <pid>         A Claude tab got focus in VS Code.
   state                           key=value lines for the status bar.
@@ -305,6 +307,10 @@ playing_chat() {
 lock_playback() {
   exec 9>"$CCS_HOME/playback.lock"
   flock 9
+  # A command that waited for the lock (during a voice switch, say) plays with
+  # the settings as they are now, not as they were when it started.
+  # shellcheck source=/dev/null
+  [ -f "$CONFIG" ] && . "$CONFIG"
 }
 
 sentence_count() { # chat
@@ -595,20 +601,41 @@ cmd_sections() {
 # The Stop hook's entry, with the cleaned reply on stdin. Every reply is saved,
 # so play works while speech is off; it is read at once only while speech is
 # on and no other chat is focused in VS Code.
-cmd_new_reply() { # chat transcript
-  local chat="$1" focus
-  valid_chat "$chat"
+# Saves a reply (on stdin) as the chat's, in place of its last; the chat's
+# playback, if it's playing, stops. The caller holds the playback lock.
+save_reply() { # chat transcript
+  local chat="$1"
   mkdir -p "$CHATS/$chat"
-  lock_playback
   [ "$(playing_chat)" = "$chat" ] && end_worker
   cat >"$CHATS/$chat/reply.txt"
-  printf '%s\n' "${2:-}" >"$CHATS/$chat/transcript"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" >"$CHATS/$chat/transcript"
+  touch "$CHATS/$chat/heard"
   forget_position "$chat"
   rm -rf "${AUDIO_CACHE:?}/${chat:?}"
   # A chat's folder dates from its last reply. Folders over 30 days old go, so
   # focus has few titles to check.
   touch "$CHATS/$chat"
   find "$CHATS" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
+}
+
+# "yes" when Claude Code ended a turn in the chat more than 10 s after the
+# chat's hook last ran (so the hook didn't run: its plugin folder moved, say),
+# then the hook error Claude Code logged, if any; else "no". It reads only the
+# transcript's end, so the controls can ask often.
+chat_stale() { # chat
+  local transcript since
+  transcript="$(cat "$CHATS/$1/transcript" 2>/dev/null)"
+  if ! [ -f "$transcript" ]; then echo no; return 0; fi
+  since="$(stat -c %Y "$CHATS/$1/heard" 2>/dev/null \
+    || stat -c %Y "$CHATS/$1/reply.txt" 2>/dev/null || echo 0)"
+  tail -c 262144 "$transcript" | python3 "$LIBEXEC/transcript.py" stale "$since"
+}
+
+cmd_new_reply() { # chat transcript
+  local chat="$1" focus
+  valid_chat "$chat"
+  lock_playback
+  save_reply "$chat" "${2:-}"
   if ! [ -f "$ENABLED_FLAG" ]; then echo "saved; speech is off"; return 0; fi
   if is_file "$(playing_chat)"; then echo "saved; a file is being read"; return 0; fi
   if focus="$(focus_live)" && [ -n "$focus" ] && [ "$focus" != "$chat" ]; then
@@ -616,6 +643,23 @@ cmd_new_reply() { # chat transcript
   fi
   end_worker
   play_from "$chat" 0
+}
+
+# Saves the chat's newest reply from Claude Code's transcript, as its hook
+# would have, for replies the hook missed. It doesn't play.
+cmd_refresh() { # [chat]
+  local chat transcript text
+  chat="${1:-$(shown_chat)}"
+  [ -n "$chat" ] || die "no chat to refresh"
+  valid_chat "$chat"
+  is_file "$chat" && die "a file being read has no transcript to refresh from"
+  transcript="$(cat "$CHATS/$chat/transcript" 2>/dev/null)"
+  [ -f "$transcript" ] || die "no transcript known for this chat yet"
+  text="$(python3 "$LIBEXEC/transcript.py" last <"$transcript" | python3 "$LIBEXEC/clean.py")"
+  [ -n "$text" ] || die "the newest reply has nothing to read"
+  lock_playback
+  printf '%s\n' "$text" | save_reply "$chat" "$transcript"
+  echo "saved the newest reply of $(chat_title "$chat" | grep . || echo "$chat")"
 }
 
 # The UserPromptSubmit hook's entry: you sent a message in this chat, so the
@@ -664,7 +708,7 @@ cmd_focus() { # tab-label pid
 # For the VS Code extension: key=value lines about the shown chat. position
 # and section count from 1, and are 0 when the chat keeps no place.
 cmd_state() {
-  local chat playing=no pos sec
+  local chat playing=no pos sec stale
   if chat="$(playing_chat)"; then playing=yes; else chat="$(target_chat)"; fi
   echo "speech=$([ -f "$ENABLED_FLAG" ] && echo on || echo off)"
   echo "speed=$SPEED"
@@ -689,6 +733,11 @@ cmd_state() {
   if [ -f "$CHATS/$chat/pages" ]; then
     echo "page_count=$(wc -l <"$CHATS/$chat/pages")"
     echo "page=$(page_of "$chat" "$pos")"
+  fi
+  if [ -n "$chat" ] && ! is_file "$chat"; then
+    stale="$(chat_stale "$chat")"
+    echo "stale=$(printf '%s\n' "$stale" | sed -n 1p)"
+    echo "hook_error=$(printf '%s\n' "$stale" | sed -n 2p)"
   fi
 }
 
@@ -831,8 +880,12 @@ cmd_status() {
     echo "none yet"
   else
     focus=""
-    [ "$(focus_live)" = "$chat" ] && focus=" (focused in VS Code)"
+    [ "$(focus_live)" = "$chat" ] && focus=" (focused)"
     echo "$(chat_title "$chat" | grep . || echo "$chat")$focus"
+  fi
+  if [ -n "$chat" ] && ! is_file "$chat" && [ "$(chat_stale "$chat" | sed -n 1p)" = yes ]; then
+    echo "replies      : not arriving: its Claude Code hook didn't run. Run /reload-plugins"
+    echo "               in that chat, then: claude-can-speak refresh"
   fi
   if [ -n "$chat" ] && [ -f "$CHATS/$chat/pages" ]; then
     printf 'page         : %s of %s\n' "$(page_of "$chat" "$(saved_position "$chat")")" \
@@ -873,7 +926,7 @@ restart_sentence() {
 # the engine first: the reply pauses, since stopping a server cuts its sentence
 # short, and resumes in the new voice once the new server answers.
 cmd_voice() { # name
-  local name="${1:-}" engine playing=""
+  local name="${1:-}" engine playing="" switched=""
   case "$name" in
     ''|*[!a-z0-9_]*) die "usage: claude-can-speak voice <name> (see: claude-can-speak voices)" ;;
   esac
@@ -881,13 +934,21 @@ cmd_voice() { # name
   engine="$(engine_of "$name")"
   if [ "$(running_engine)" != "$engine" ]; then
     check_engine "$engine"
-    if playing="$(playing_chat)"; then cmd_pause >/dev/null; fi
+    # Playback waits for the switch: a reply started meanwhile would ask the
+    # new engine for the old voice, which it doesn't have.
+    lock_playback
+    if playing="$(playing_chat)"; then pause_now >/dev/null; fi
     VOICE="$name" cmd_start >/dev/null
     wait_ready || die "the $(engine_name "$engine") server didn't answer at $CCS_URL; see $LOG"
+    switched=1
   fi
   _set_config VOICE "$name"
   VOICE="$name"
-  if [ -n "$playing" ]; then cmd_resume "$playing" >/dev/null; else restart_sentence; fi
+  if [ -n "$playing" ]; then
+    play_from "$playing" "$(saved_position "$playing")" >/dev/null
+  elif [ -z "$switched" ]; then
+    restart_sentence
+  fi
   echo "voice set to $name ($(engine_name "$engine"))"
 }
 
@@ -988,6 +1049,7 @@ case "${1:-help}" in
   section)        cmd_section "${2:-}" ;;
   sections)       cmd_sections ;;
   new-reply)      cmd_new_reply "${2:-}" "${3:-}" ;;
+  refresh)        cmd_refresh "${2:-}" ;;
   typed)          cmd_typed "${2:-}" ;;
   focus)          cmd_focus "${2:-}" "${3:-}" ;;
   state)          cmd_state ;;
