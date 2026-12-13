@@ -28,6 +28,8 @@ From the left:
 
 The controls read `claude-can-speak state` again when anything in `~/.config/claude-can-speak/` changes, and every second while playing.
 
+**Voices and engines:** the voice menu lists Kokoro's and Supertonic's voices. Picking one of the other engine switches the engine (Supertonic is the light one on the CPU); the bar says so in yellow until the new engine answers, up to half a minute for Kokoro. When Herdr starts, the controls run `claude-can-speak start`, since nothing else restarts Supertonic after a reboot (Docker restarts Kokoro).
+
 ## Following the focused chat
 
 A Claude chat's terminal in Herdr is titled with the chat's title. When the focused pane is a Claude chat, the controls run `claude-can-speak focus` with that title and Herdr's process, as the VS Code extension did with the focused tab: replies from other chats are saved, not read, and play acts on the focused chat. Focusing any other pane leaves the last chat focused.

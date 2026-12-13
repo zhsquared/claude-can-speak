@@ -6,11 +6,10 @@
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VOICE` | `af_heart` | Kokoro voice |
+| `VOICE` | `af_heart` | The voice, which picks the engine: a `supertonic_` voice runs on Supertonic, any other on Kokoro |
 | `SPEED` | `1.0` | Speaking speed; `1.2` is 20 percent faster |
 | `CCS_URL` | `http://127.0.0.1:8880` | Speech server address |
-| `CCS_ENGINE` | `docker` | `docker` runs Kokoro in a container; `sherpa` runs Supertonic through sherpa-onnx, where there is no Docker ([phone.md](phone.md)) |
-| `CCS_SHERPA_PYTHON` | `~/.local/opt/sherpa-onnx-2.0.3/bin/python` | The Python that has sherpa-onnx, for `CCS_ENGINE="sherpa"` |
+| `CCS_SHERPA_PYTHON` | `~/.local/opt/sherpa-onnx-2.0.3/bin/python` | The Python that has sherpa-onnx, for Supertonic's voices |
 | `CCS_SHERPA_MODEL` | `~/.local/opt/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11` | The Supertonic model folder |
 | `CCS_SHERPA_VOICES` | `F5,F1` | The Supertonic voices offered, from `F1` to `F5` and `M1` to `M5`; the first is the server's default, and each is named `supertonic_f5` and so on |
 
@@ -33,7 +32,8 @@ All in `~/.config/claude-can-speak`:
 - `focus`: the chat focused in VS Code, and the extension's pid.
 - `last-chat`: the chat you last sent a message in.
 - `mpris.pid`: the media keys player, while it runs.
-- `server.pid`: the Supertonic server, with `CCS_ENGINE="sherpa"`.
+- `server.pid`: the Supertonic server, while it runs.
+- `kokoro-voices.json`: Kokoro's voice list, saved while its server runs, so `voices` lists Kokoro's voices while Supertonic runs.
 - `playback.lock`: held while a playback command runs.
 
 Saved audio is in `~/.cache/claude-can-speak/<session id>/` (`$XDG_CACHE_HOME` if set), for the 10 chats played most recently. Deleting it is safe; it is made again when a reply plays.
