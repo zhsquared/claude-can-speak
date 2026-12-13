@@ -5,7 +5,7 @@
 1. Claude Code finishes a reply and runs the plugin's Stop hook, `lib/claude-can-speak/tts-speak.sh`, with the reply in `last_assistant_message`.
 2. `clean.py` turns the markdown into plain sentences, one per line, with a blank line between sections (see [What gets read](usage.md#what-gets-read)). A section is a paragraph or a list; a heading belongs to the text under it.
 3. The hook runs `claude-can-speak new-reply` with the chat's session id and transcript path. It saves the sentences under the chat, then, if speech is on (`~/.config/claude-can-speak/firehose.enabled` exists) and no other chat is focused in VS Code, stops any reply still playing, starts `speak-worker.sh` detached with `setsid`, and returns, so Claude Code never waits on speech.
-4. The worker checks the server's `/health`, then pipes the sentences through `stream.py` into `pw-play`. `stream.py` sends one request per sentence to Kokoro-FastAPI (`/v1/audio/speech`, streamed 24 kHz 16-bit PCM) and fetches the next sentences while the current one plays.
+4. The worker checks the server's `/health`, then pipes the sentences through `stream.py` into `play-pcm.sh`, which plays with `pw-play` (PipeWire), or with `pacat` (PulseAudio) where there is no `pw-play`, as in Termux on Android. `stream.py` sends one request per sentence to Kokoro-FastAPI (`/v1/audio/speech`, streamed 24 kHz 16-bit PCM) and fetches the next sentences while the current one plays.
 5. When you send a message, the UserPromptSubmit hook, `interrupt.sh`, runs `claude-can-speak typed` with the chat's session id: the voice stops, and while VS Code is open that chat becomes the focused one.
 
 ## Reading a file
@@ -20,10 +20,10 @@ The CLI owns playback, and the hooks and the VS Code extension call it. The stat
 
 - `chats/<session id>/`: one folder per chat, removed after 30 days without a reply. A file read aloud has a folder of the same kind, `chats/file-<hash>/`, with `reply.txt`, `position` and `title`.
   - `reply.txt`: the chat's last reply.
-  - `position`: the number of the sentence being read or paused at, counted from 0. `stream.py` writes it as it starts each sentence, and shrinks its pipe to `pw-play` to 4 KiB, so the number trails the sound by under 0.1 s.
+  - `position`: the number of the sentence being read or paused at, counted from 0. `stream.py` writes it as it starts each sentence, and shrinks its pipe to the player to 4 KiB, so with `pw-play` the number trails the sound by under 0.1 s.
   - `transcript`: the path of the chat's transcript, where its title is read from.
   - `title`: the chat's title, cached until the transcript changes.
-- `speaking.pid`: the worker's pid, which is also its process group, so `pause` and `stop` end the worker, `stream.py` and `pw-play` together. The CLI records it as soon as the worker starts.
+- `speaking.pid`: the worker's pid, which is also its process group, so `pause` and `stop` end the worker, `stream.py` and the player together. The CLI records it as soon as the worker starts.
 - `speaking.chat`: the chat being read.
 - `focus`: the chat focused in VS Code, and the pid of the extension that wrote it. It counts only while that process runs.
 - `last-chat`: the chat you last sent a message in.
@@ -44,6 +44,8 @@ On an Intel i5-1335U laptop CPU, plugged in, the first sound comes about 1 s aft
 ## Speech server
 
 Kokoro-FastAPI, image `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, runs as the container `kokoro` on `127.0.0.1:8880` only, with `--restart unless-stopped`. It keeps the Kokoro-82M model loaded and uses about 1.5 GB of RAM.
+
+With `CCS_ENGINE="sherpa"`, `sherpa_server.py` serves instead, as a detached process recorded in `server.pid` ([phone.md](phone.md)). It loads Supertonic 3 (int8) through sherpa-onnx once, then answers the same three requests on `127.0.0.1:8880`: `/health`, `/v1/audio/voices` and `/v1/audio/speech` in PCM. Supertonic makes 44.1 kHz audio; the server filters and resamples it to 24 kHz, so the player and the saved audio are the same as with Kokoro.
 
 ## Plugin layout
 

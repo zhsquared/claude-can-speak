@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Linux with PipeWire (`pw-play`).
+- Linux with PipeWire (`pw-play`). On an Android phone, see [Install on an Android phone](phone.md).
 - Docker, runnable by your user without `sudo`.
 - `python3` and `curl`.
 - `pdftotext` (package `poppler-utils`), only to read PDFs.

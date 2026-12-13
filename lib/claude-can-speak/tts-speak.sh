@@ -25,7 +25,8 @@ mkdir -p "$CCS_HOME" 2>/dev/null || true
 log() { printf '%s %s\n' "$(date -Is)" "$*" >>"$LOG" 2>/dev/null || true; }
 
 # --- Tool availability ----------------------------------------------------
-command -v pw-play >/dev/null 2>&1 || { log "no pw-play; silent"; exit 0; }
+command -v pw-play >/dev/null 2>&1 || command -v pacat >/dev/null 2>&1 \
+  || { log "no audio player (pw-play or pacat); silent"; exit 0; }
 
 # --- Read the Stop hook payload ------------------------------------------
 PAYLOAD="$(cat)"

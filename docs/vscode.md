@@ -9,7 +9,7 @@ A VS Code extension in `vscode/` adds these items at the right of the status bar
 - A section counter such as "3/7": click for a list of the sections by their first sentence, and pick one to play it (`claude-can-speak section <n>`). The tooltip shows the section's first sentence.
 - A page counter such as "3/20", only while a PDF is being read: click to go to a page (`claude-can-speak page <n>`).
 - The speed, such as "1.25×": click for faster or slower by 0.1, or 1.0, 1.25, 1.5, 1.75 or 2.0 (`claude-can-speak speed <x>`).
-- The voice, such as "af_heart": click for the server's graded English voices, best first, with grade and kind (`claude-can-speak voice <name>`).
+- The voice, such as "af_heart": click for the server's graded English voices, best first, with grade and kind, or for the Supertonic server's voices by name (`claude-can-speak voice <name>`).
 
 Back, next and the counter show only while the chat has a reply. Back, next and a picked section start playing, also from a pause.
 
@@ -34,7 +34,7 @@ The extension needs the plugin's CLI at `~/.local/bin/claude-can-speak` (see [In
 ```sh
 cd vscode
 npx --yes @vscode/vsce package
-code --install-extension read-aloud-0.5.0.vsix
+code --install-extension read-aloud-0.6.0.vsix
 ```
 
 After a change, package and install again, then run `Developer: Reload Window` from the Command Palette (Ctrl+Shift+P).

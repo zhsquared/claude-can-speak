@@ -104,17 +104,17 @@ claude-can-speak voices
 claude-can-speak voice af_bella
 ```
 
-`voices` lists the server's English voices that have a quality grade, best first, with the grade and kind (US or British, female or male); the 18 ungraded ones are older or community voices, and `voice` accepts them too. The default is `af_heart`, grade A. A reply that is playing restarts its current sentence in the new voice.
+`voices` lists the server's English voices that have a quality grade, best first, with the grade and kind (US or British, female or male); the 18 ungraded ones are older or community voices, and `voice` accepts them too. The default is `af_heart`, grade A. The Supertonic server grades none, so `voices` lists all of its voices, by name only. A reply that is playing restarts its current sentence in the new voice.
 
 ## Speech server
 
 ```sh
 claude-can-speak start
-claude-can-speak stop-container
+claude-can-speak stop-server
 claude-can-speak status
 ```
 
-`start` runs the container `kokoro`; `stop-container` stops and removes it.
+`start` runs the container `kokoro`; `stop-server` (or `stop-container`) stops and removes it. With `CCS_ENGINE="sherpa"` in `config.env`, `start` runs the Supertonic server instead and `stop-server` stops it ([phone.md](phone.md)).
 
 ## What gets read
 

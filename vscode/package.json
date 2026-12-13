@@ -2,7 +2,7 @@
   "name": "read-aloud",
   "displayName": "Read Aloud",
   "description": "Status bar controls for the read-aloud Claude Code plugin: on/off, play/pause, sections, speed and voice, following the focused Claude chat, and reading the open file aloud.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "zhsquared",
   "private": true,
   "license": "MIT",

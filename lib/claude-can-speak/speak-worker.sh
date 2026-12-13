@@ -37,7 +37,7 @@ fi
 
 python3 "$SELF_DIR/stream.py" "$CCS_URL" "$VOICE" "$SPEED" "$START" "$POSFILE" "$AUDIO_DIR" \
     <"$REPLY" 2>>"$LOG" \
-  | pw-play --rate 24000 --channels 1 --format s16 - >/dev/null 2>&1 \
+  | bash "$SELF_DIR/play-pcm.sh" >/dev/null 2>&1 \
   || log "speech failed (voice=$VOICE, server=$CCS_URL)"
 
 # Read to the end: the next play starts from the top.
