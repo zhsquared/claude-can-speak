@@ -2,7 +2,7 @@
 
 Runs on a Galaxy Z Fold 8 (Android 17, arm64) in Ubuntu 24.04 under [Termux](https://termux.dev) and `proot-distro`, with Claude Code in code-server. Docker can't run there, so two things differ from [Install](install.md):
 
-- The speech server is Supertonic 3 through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (`CCS_ENGINE="sherpa"`), started by `claude-can-speak start` without Docker.
+- The speech server is Supertonic 3 through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), picked by a Supertonic voice and started by `claude-can-speak start` without Docker.
 - Sound goes through PulseAudio in Termux; Ubuntu reaches it with Termux's `pacat`.
 
 ## Speed
@@ -40,12 +40,11 @@ Measured on the Fold 8 at speed 1.25, with Termux behind another app:
 
 3. Clone the repo, add the plugin and put the CLI on the `PATH`: steps 1, 3 and 4 of [Install](install.md). In code-server, the Claude Code extension's `claude` is under `~/.local/share/code-server/extensions/anthropic.claude-code-<version>-linux-arm64/resources/native-binary/`.
 
-4. Choose the engine, a voice and a speed:
+4. Choose a Supertonic voice, which picks the engine, and a speed:
 
    ```sh
    mkdir -p ~/.config/claude-can-speak
    cat >>~/.config/claude-can-speak/config.env <<'EOF'
-   CCS_ENGINE="sherpa"
    VOICE="supertonic_f5"
    SPEED="1.25"
    EOF

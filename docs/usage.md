@@ -104,7 +104,9 @@ claude-can-speak voices
 claude-can-speak voice af_bella
 ```
 
-`voices` lists the server's English voices that have a quality grade, best first, with the grade and kind (US or British, female or male); the 18 ungraded ones are older or community voices, and `voice` accepts them too. The default is `af_heart`, grade A. The Supertonic server grades none, so `voices` lists all of its voices, by name only. A reply that is playing restarts its current sentence in the new voice.
+`voices` lists Kokoro's English voices that have a quality grade, best first, with the grade and kind (US or British, female or male), then Supertonic's (`supertonic_f5`, `supertonic_f1`; see `CCS_SHERPA_VOICES` in [Configuration](configuration.md)). Kokoro's 18 ungraded voices are older or community voices, and `voice` accepts them too. The default is `af_heart`, grade A. A reply that is playing restarts its current sentence in the new voice.
+
+**The voice picks the engine.** Supertonic's voices run on sherpa-onnx, Kokoro's in their container, one at a time. `voice` with a voice of the other engine pauses a reply that is playing, stops one engine, starts the other, waits for it, and resumes. Supertonic is the light one: on a 12-core laptop already busy with other work, it made speech 1.7 times faster than real time with about 1.3 seconds of CPU per second of speech, where Kokoro kept up with real time at about 3.4. Switching to Supertonic took 9 seconds there; back to Kokoro, 26, while it loads its model.
 
 ## Speech server
 
@@ -114,7 +116,7 @@ claude-can-speak stop-server
 claude-can-speak status
 ```
 
-`start` runs the container `kokoro`; `stop-server` (or `stop-container`) stops and removes it. With `CCS_ENGINE="sherpa"` in `config.env`, `start` runs the Supertonic server instead and `stop-server` stops it ([phone.md](phone.md)).
+`start` runs the engine of the voice set: the container `kokoro`, or for a Supertonic voice the Supertonic server, after stopping the other engine. `stop-server` (or `stop-container`) stops the Supertonic server and removes the container ([phone.md](phone.md)).
 
 ## What gets read
 
