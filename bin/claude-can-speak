@@ -87,6 +87,7 @@ COMMANDS
   back              Go to the start of the section, or the one before.
   next              Go to the next section.
   section <n>       Play section n (counted from 1).
+  sentence <n>      Play sentence n (counted from 1).
   sections          List the sections by their first sentence.
   stop              Stop the reply being read and forget its place.
   say <text>        Speak arbitrary text now (always speaks).
@@ -645,6 +646,19 @@ cmd_new_reply() { # chat transcript
   play_from "$chat" 0
 }
 
+# Plays the shown reply from sentence n (counted from 1): a double-click in the
+# Herdr Reading pane.
+cmd_sentence() { # n
+  local chat n="${1:-}"
+  case "$n" in ''|*[!0-9]*) die "usage: claude-can-speak sentence <n> (counted from 1)" ;; esac
+  [ "$n" -ge 1 ] || die "sentences count from 1"
+  chat="$(shown_chat)"
+  [ -n "$chat" ] || die "no reply to read yet"
+  lock_playback
+  end_worker
+  play_from "$chat" "$((n - 1))"
+}
+
 # Saves the chat's newest reply from Claude Code's transcript, as its hook
 # would have, for replies the hook missed. It doesn't play.
 cmd_refresh() { # [chat]
@@ -1050,6 +1064,7 @@ case "${1:-help}" in
   sections)       cmd_sections ;;
   new-reply)      cmd_new_reply "${2:-}" "${3:-}" ;;
   refresh)        cmd_refresh "${2:-}" ;;
+  sentence)       cmd_sentence "${2:-}" ;;
   typed)          cmd_typed "${2:-}" ;;
   focus)          cmd_focus "${2:-}" "${3:-}" ;;
   state)          cmd_state ;;
