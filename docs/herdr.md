@@ -20,6 +20,7 @@ From the left:
 |---|---|---|
 | The chat's title | The chat (or file) the controls act on; in red, replies aren't arriving (below) | `claude-can-speak status` |
 | Refresh (↻) | Saves the chat's newest reply from its transcript | `claude-can-speak refresh` |
+| Text (≡) | Opens or closes the Reading pane (below) | `herdr-app do read-aloud.reading` |
 | Speaker | Reading replies on or off | `claude-can-speak on`, `claude-can-speak off` |
 | Back, play or pause, next | The section before, play or pause, the next section | `claude-can-speak back`, `toggle`, `next` |
 | `§ 2/6` | The section; click for the sections by their first sentence | `claude-can-speak sections`, `section <n>` |
@@ -30,6 +31,12 @@ From the left:
 The controls read `claude-can-speak state` again when anything in `~/.config/claude-can-speak/` changes, and every second while playing.
 
 **Voices and engines:** the voice menu lists Kokoro's and Supertonic's voices. Picking one of the other engine switches the engine (Supertonic is the light one on the CPU); the bar says so in yellow until the new engine answers, up to half a minute for Kokoro. When Herdr starts, the controls run `claude-can-speak start`, since nothing else restarts Supertonic after a reboot (Docker restarts Kokoro).
+
+## The Reading pane
+
+The text button (≡) opens the Reading pane beside the focused pane, and closes it again. It shows the reply (or file) being read, as it's spoken: one paragraph per section. The sentence being read has a faint highlight and the word being spoken a stronger one, and the section being read stays in view. Double-clicking a word (or selecting text) plays from its sentence (`claude-can-speak sentence <n>`).
+
+The word comes from timing: `stream.py` records when each sentence starts and how long its audio is, and the pane places the word by its share of the sentence's characters. The pane redraws when the next word starts, not on a timer.
 
 ## Replies not arriving
 
@@ -51,6 +58,7 @@ The controls take Herdr commands, for `~/.config/herdr-app/keys.json`:
 | `read-aloud.faster`, `read-aloud.slower` | speed by 0.1 |
 | `read-aloud.on`, `read-aloud.off` | reading replies on or off |
 | `read-aloud.refresh` | the refresh button |
+| `read-aloud.reading` | the text button |
 
 From a terminal: `herdr-app do read-aloud.toggle`.
 
