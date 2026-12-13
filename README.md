@@ -10,6 +10,7 @@ Linux only: playback uses PipeWire's `pw-play`, or PulseAudio's `pacat` in Termu
 - [Install on an Android phone](docs/phone.md): Termux, PulseAudio and the Supertonic server.
 - [Usage](docs/usage.md): the on/off switch, `/read-aloud:ccs`, pause and replay, reading a file, stopping speech, voices, what gets read.
 - [VS Code controls](docs/vscode.md): the status bar switch and play/pause, following the focused chat, reading the open file.
+- [Herdr controls](docs/herdr.md): a status bar for the Herdr app with the same controls, following the focused chat.
 - [Media keys](docs/media-keys.md): GNOME's media panel and the keyboard's media keys.
 - [How it works](docs/how-it-works.md): from a finished reply to sound.
 - [Configuration](docs/configuration.md): voice, speed, server address, files.
