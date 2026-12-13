@@ -12,7 +12,7 @@ const ICONS = "mods/read-aloud";
 // Commands for keys.json: read-aloud.<name>.
 const COMMANDS = {
   toggle: ["toggle"], back: ["back"], next: ["next"], stop: ["stop"],
-  faster: ["speed", "+0.1"], slower: ["speed", "-0.1"], on: ["on"], off: ["off"],
+  faster: ["speed", "+0.1"], slower: ["speed", "-0.1"], on: ["on"], off: ["off"], refresh: ["refresh"],
 };
 
 function parseState(text) {
@@ -202,10 +202,15 @@ export default class ReadAloud extends View {
     if (this.menu) return this.renderMenu(t);
     const s = this.state, on = s.speech === "on", playing = s.playing === "yes";
     const sections = Number(s.section_count) || 0, pages = Number(s.page_count) || 0;
+    // The chat's hook didn't run for its last turn (claude-can-speak state, "stale").
+    const stale = s.stale === "yes";
+    const label = this.note ?? (stale ? "Replies aren't arriving: run /reload-plugins in that chat, then ↻" : s.title);
     return h_flex().id("read-aloud").size_full().px(8).gap(2).items_center().justify_end().text_size(12).text_color(t.muted)
       .when(Boolean(this.error), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.ansi1).child(this.error)))
-      .when(!this.error && Boolean(this.note || s.title), el => el.child(div().flex_1().min_w(0).truncate().text_right().pr(6)
-        .text_color(this.note ? t.ansi3 : t.dim).child(this.note ?? s.title)))
+      .when(!this.error && Boolean(label), el => el.child(div().id("ra-label").flex_1().min_w(0).truncate().text_right().pr(6)
+        .text_color(this.note ? t.ansi3 : stale ? t.ansi1 : t.dim).when(stale && Boolean(s.hook_error), el => el.tooltip(s.hook_error)).child(label)))
+      .child(this.button("ra-refresh", div().when(stale, el => el.text_color(t.ansi1)).child(svg(`${ICONS}/refresh.svg`).size(13)),
+        (_e, cx) => this.run(["refresh"], cx), t, "Save this chat's newest reply"))
       .child(this.button("ra-power", svg(`${ICONS}/${on ? "on" : "off"}.svg`).size(14),
         (_e, cx) => this.run([on ? "off" : "on"], cx), t, on ? "Reading replies: on" : "Reading replies: off"))
       .child(this.button("ra-back", svg(`${ICONS}/back.svg`).size(13), (_e, cx) => this.run(["back"], cx), t, "Back a section"))
