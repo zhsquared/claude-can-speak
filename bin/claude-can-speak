@@ -307,6 +307,10 @@ playing_chat() {
 lock_playback() {
   exec 9>"$CCS_HOME/playback.lock"
   flock 9
+  # A command that waited for the lock (during a voice switch, say) plays with
+  # the settings as they are now, not as they were when it started.
+  # shellcheck source=/dev/null
+  [ -f "$CONFIG" ] && . "$CONFIG"
 }
 
 sentence_count() { # chat
@@ -922,7 +926,7 @@ restart_sentence() {
 # the engine first: the reply pauses, since stopping a server cuts its sentence
 # short, and resumes in the new voice once the new server answers.
 cmd_voice() { # name
-  local name="${1:-}" engine playing=""
+  local name="${1:-}" engine playing="" switched=""
   case "$name" in
     ''|*[!a-z0-9_]*) die "usage: claude-can-speak voice <name> (see: claude-can-speak voices)" ;;
   esac
@@ -930,13 +934,21 @@ cmd_voice() { # name
   engine="$(engine_of "$name")"
   if [ "$(running_engine)" != "$engine" ]; then
     check_engine "$engine"
-    if playing="$(playing_chat)"; then cmd_pause >/dev/null; fi
+    # Playback waits for the switch: a reply started meanwhile would ask the
+    # new engine for the old voice, which it doesn't have.
+    lock_playback
+    if playing="$(playing_chat)"; then pause_now >/dev/null; fi
     VOICE="$name" cmd_start >/dev/null
     wait_ready || die "the $(engine_name "$engine") server didn't answer at $CCS_URL; see $LOG"
+    switched=1
   fi
   _set_config VOICE "$name"
   VOICE="$name"
-  if [ -n "$playing" ]; then cmd_resume "$playing" >/dev/null; else restart_sentence; fi
+  if [ -n "$playing" ]; then
+    play_from "$playing" "$(saved_position "$playing")" >/dev/null
+  elif [ -z "$switched" ]; then
+    restart_sentence
+  fi
   echo "voice set to $name ($(engine_name "$engine"))"
 }
 
