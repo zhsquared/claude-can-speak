@@ -27,7 +27,7 @@
 All in `~/.config/claude-can-speak`:
 
 - `firehose.enabled`: present means speech is on.
-- `chats/<session id>/`: each chat's last reply (`reply.txt`, one sentence per line, a blank line between sections), its place (`position`), its transcript path (`transcript`), its title, and `heard`, touched each time the chat's hook runs, which tells a hook that didn't run apart from a reply with nothing to read ([Usage](usage.md), "Replies not arriving").
+- `chats/<session id>/`: each chat's last reply (`reply.txt`, one sentence per line, a blank line between sections), its place (`position`), its transcript path (`transcript`), its title, `timing` (the sentence playing: when it started, and its audio length in bytes, for the Herdr Reading pane), and `heard`, touched each time the chat's hook runs, which tells a hook that didn't run apart from a reply with nothing to read ([Usage](usage.md), "Replies not arriving").
 - `speaking.pid` and `speaking.chat`: the process group of the reply being read, and its chat.
 - `focus`: the chat focused in VS Code, and the extension's pid.
 - `last-chat`: the chat you last sent a message in.

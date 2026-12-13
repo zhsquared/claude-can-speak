@@ -1,13 +1,17 @@
 // Read-aloud's controls for Herdr's status bar. Each control runs a claude-can-speak command, and the
-// block shows what `claude-can-speak state` prints. With props.menu set, it draws that popup menu instead.
+// block shows what `claude-can-speak state` prints. With props.menu set, it draws that popup menu instead;
+// with props.view "reading", the Reading pane: the text being read, its sentence and word marked.
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { exec, theme, props, home, checking, nextCommand, watchFolder, window, openOverlay, closeOverlay, focused, panes, run as runCommand } from "herdr";
+import { h_flex, v_flex, TextView, ScrollHandle } from "gpui-base";
+import { exec, theme, props, home, checking, nextCommand, watchFolder, window, openOverlay, closeOverlay, focused, panes, run as runCommand, readTextFile } from "herdr";
+import { layout, nextWordAt, wordAt } from "./reading.js";
 
 const CLI = "claude-can-speak";
 const SPEEDS = ["0.75", "1", "1.1", "1.25", "1.5", "1.75", "2"];
 const IDLE_MS = 5000, PLAYING_MS = 1000, SETTLE_MS = 150;
 const ICONS = "mods/read-aloud";
+// The server's pcm audio: 24 kHz, 16-bit, mono.
+const BYTES_PER_SECOND = 48000;
 
 // Commands for keys.json: read-aloud.<name>.
 const COMMANDS = {
@@ -33,11 +37,21 @@ async function cli(args) {
 export default class ReadAloud extends View {
   init(_props, cx) {
     this.menu = props()?.menu ?? null;
+    this.view = props()?.view ?? null;
     this.state = {};
     this.items = [];
+    this.read = { text: null, layout: layout("") };
+    this.scroll = ScrollHandle.new();
     if (checking()) return;
     if (this.menu) {
       this.loadMenu(cx);
+      return;
+    }
+    if (this.view === "reading") {
+      this.readReply(cx);
+      cx.timer.every(PLAYING_MS, cx => {
+        if (window()?.visible !== false) this.readReply(cx);
+      });
       return;
     }
     // Docker restarts Kokoro after a reboot, but nothing restarts Supertonic, so the voice's engine
@@ -62,6 +76,7 @@ export default class ReadAloud extends View {
         const c = await nextCommand();
         if (COMMANDS[c]) this.run(COMMANDS[c], cx);
         else if (c.startsWith("voice-")) this.switchVoice(c.slice("voice-".length), cx);
+        else if (c === "reading") this.toggleReading();
       }
     });
   }
@@ -135,6 +150,104 @@ export default class ReadAloud extends View {
     });
   }
 
+  // The Reading pane opens beside the focused pane; a second press closes it.
+  toggleReading() {
+    const open = panes().find(p => p.mod === "read-aloud");
+    if (open) runCommand("pane.close", { pane: open.pane });
+    else runCommand("pane.split", { direction: "right", mod: "read-aloud", props: { view: "reading" } });
+  }
+
+  // The Reading pane's data: the shown chat's text, laid out again when it changes, and the timing
+  // stream.py writes as each sentence starts.
+  readReply(cx) {
+    if (this.reading) return;
+    this.reading = true;
+    cx.spawn(async cx => {
+      try {
+        const state = parseState(await cli(["state"]));
+        const dir = `${home()}/.config/claude-can-speak/chats/${state.chat}`;
+        const text = state.chat ? await readTextFile(`${dir}/reply.txt`) ?? "" : "";
+        const timing = state.chat ? JSON.parse(await readTextFile(`${dir}/timing`).catch(() => null) ?? "null") : null;
+        const changed = text !== this.read.text || JSON.stringify([state, timing]) !== JSON.stringify([this.state, this.timing]);
+        if (text !== this.read.text) this.read = { text, layout: layout(text) };
+        this.state = state;
+        this.timing = timing;
+        this.error = null;
+        if (changed) cx.notify();
+      } catch (e) {
+        this.error = String(e?.message ?? e).split("\n")[0];
+        cx.notify();
+      } finally {
+        this.reading = false;
+      }
+    });
+  }
+
+  // Herdr's text view doesn't report a double-click, so the pane counts clicks on a sentence itself:
+  // a second click within 0.45 s, or one the platform counts as a double, plays from it.
+  clickSentence(sentence, event, cx) {
+    const now = Date.now(), last = this.lastClick;
+    this.lastClick = { sentence, at: now };
+    if ((event?.click_count ?? 1) >= 2 || (last?.sentence === sentence && now - last.at < 450)) {
+      this.lastClick = null;
+      this.run(["sentence", String(sentence + 1)], cx);
+    }
+  }
+
+  // One redraw when the next word starts, rather than a timer ticking through the sentence.
+  redrawIn(ms, cx) {
+    const token = (this.token ?? 0) + 1;
+    this.token = token;
+    cx.spawn(async cx => {
+      await cx.sleep(ms);
+      if (this.token === token) cx.notify();
+    });
+  }
+
+  renderReading(t, cx) {
+    const s = this.state, L = this.read.layout, now = Date.now() / 1000;
+    const current = (Number(s.position) || 0) - 1;
+    const sectionIndex = L.sections.findIndex(section => section.some(each => each.sentence === current));
+    const item = sectionIndex >= 0 ? L.sections[sectionIndex].find(each => each.sentence === current) : null;
+    let word = null;
+    const timing = this.timing;
+    if (s.playing === "yes" && item && timing?.sentence === current && timing.bytes) {
+      const seconds = timing.bytes / BYTES_PER_SECOND, elapsed = now - timing.start;
+      const played = Math.min(1, elapsed / seconds);
+      word = wordAt(item.md, played);
+      this.redrawIn(Math.max(40, ((nextWordAt(item.md, played, seconds) ?? seconds) - elapsed) * 1000), cx);
+    }
+    // A long text (a file) shows the sections around the one being read, not thousands of lines.
+    const from = L.count > 600 ? Math.max(0, sectionIndex - 10) : 0;
+    const shown = L.count > 600 ? L.sections.slice(from, Math.max(sectionIndex, 0) + 30) : L.sections;
+    // The section being read stays in view; asked from render, where the list takes it.
+    if (sectionIndex >= 0 && sectionIndex !== this.shownSection) {
+      this.scroll.scroll_to_item(sectionIndex - from);
+      this.shownSection = sectionIndex;
+    }
+    const sentence = each => {
+      let text = TextView.markdown(`reading-${each.sentence}`, each.md).raw_html(false).selectable(true)
+        .on_selection_change((selection, cx) => {
+          if (selection) this.run(["sentence", String(each.sentence + 1)], cx);
+        });
+      if (each.sentence === current) text = text.highlight_range(0, each.md.length, `${t.ansi3}2e`);
+      if (each.sentence === current && word) text = text.highlight_range(word[0], word[1], `${t.ansi3}80`);
+      return div().id(`sentence-${each.sentence}`).w_full().on_click((event, cx) => this.clickSentence(each.sentence, event, cx))
+        .child(text);
+    };
+    return v_flex().id("reading").size_full().min_h(0).bg(t.background).text_color(t.foreground)
+      .child(h_flex().h(32).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_none().font_medium().child("Reading"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(s.title || ""))
+        .when(L.count > 0, el => el.child(div().flex_none().text_size(12).text_color(t.dim)
+          .child(`sentence ${Math.max(1, current + 1)} of ${L.count}`))))
+      .when(Boolean(this.error), el => el.child(div().px(14).py(6).text_size(12).text_color(t.ansi1).child(this.error)))
+      .child(v_flex().id("reading-text").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+        .px(18).py(14).gap(14).text_size(15)
+        .children(shown.map((section, k) => v_flex().id(`section-${from + k}`).gap(2).children(section.map(sentence))))
+        .when(L.count === 0, el => el.child(div().text_size(13).text_color(t.dim).child("Nothing to read yet in this chat"))));
+  }
+
   open(menu, height) {
     openOverlay({ mod: "read-aloud", kind: "popup", width: menu === "page" ? 160 : 320, height, props: { menu } });
   }
@@ -197,9 +310,10 @@ export default class ReadAloud extends View {
         .child(div().truncate().child(label))));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
+    if (this.view === "reading") return this.renderReading(t, cx);
     const s = this.state, on = s.speech === "on", playing = s.playing === "yes";
     const sections = Number(s.section_count) || 0, pages = Number(s.page_count) || 0;
     // The chat's hook didn't run for its last turn (claude-can-speak state, "stale").
@@ -211,6 +325,7 @@ export default class ReadAloud extends View {
         .text_color(this.note ? t.ansi3 : stale ? t.ansi1 : t.dim).when(stale && Boolean(s.hook_error), el => el.tooltip(s.hook_error)).child(label)))
       .child(this.button("ra-refresh", div().when(stale, el => el.text_color(t.ansi1)).child(svg(`${ICONS}/refresh.svg`).size(13)),
         (_e, cx) => this.run(["refresh"], cx), t, "Save this chat's newest reply"))
+      .child(this.button("ra-reading", svg(`${ICONS}/text.svg`).size(13), () => this.toggleReading(), t, "Show the text being read"))
       .child(this.button("ra-power", svg(`${ICONS}/${on ? "on" : "off"}.svg`).size(14),
         (_e, cx) => this.run([on ? "off" : "on"], cx), t, on ? "Reading replies: on" : "Reading replies: off"))
       .child(this.button("ra-back", svg(`${ICONS}/back.svg`).size(13), (_e, cx) => this.run(["back"], cx), t, "Back a section"))

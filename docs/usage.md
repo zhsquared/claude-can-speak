@@ -37,6 +37,8 @@ claude-can-speak section 3
 - `sections` lists each section by its first sentence; `section <n>` plays section n.
 - All of them start playing, also from a pause, and act on the reply playing, else on the focused chat's reply.
 
+`claude-can-speak sentence <n>` plays the reply from sentence n, counted from 1; the Herdr Reading pane's double-click runs it.
+
 ## Speed
 
 ```sh

@@ -7,7 +7,9 @@ The audio is signed 16-bit mono at 24 kHz, the server's `pcm` format. Each line
 is one request, so the first sound waits for one sentence, not the whole reply.
 Blank lines are skipped. With a position file, speech starts at sentence
 <start> (counted from 0, blank lines not counted) and the file holds the number
-of the sentence being written. With an audio dir, each sentence's audio is
+of the sentence being written, and "timing" beside it holds that sentence's
+start (Unix seconds) and audio length in bytes, once known, for the Herdr
+Reading pane to mark the word being spoken. With an audio dir, each sentence's audio is
 saved there once fetched whole, and played from there the next time. Fetching
 stays about a minute ahead of the sound, and the audio dir keeps its newest
 100 MB, so a long text fills neither memory nor the disk.
@@ -19,6 +21,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import urllib.request
 
 # A second of audio is 48,000 bytes: 24 kHz, 16-bit, mono.
@@ -99,9 +102,12 @@ def fetch_one(url, voice, speed, line, put, path):
             os.remove(tmp)
 
 
-def fetch(url, voice, speed, lines, start, chunks, held, audio_dir):
+def fetch(url, voice, speed, lines, start, chunks, held, audio_dir, totals):
+    counts = {}
+
     def put(i, chunk):
         held.add(len(chunk))
+        counts[i] = counts.get(i, 0) + len(chunk)
         chunks.put((i, chunk))
 
     try:
@@ -117,16 +123,17 @@ def fetch(url, voice, speed, lines, start, chunks, held, audio_dir):
                               lambda chunk, i=i: put(i, chunk), path)
                     if path:
                         trim_saved(audio_dir)
+                totals[i] = counts.get(i, 0)
             except OSError as e:
                 print(f"stream.py: skipped {lines[i][:60]!r}: {e}", file=sys.stderr)
     finally:
         chunks.put(None)
 
 
-def record(path, i):
+def record(path, text):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        f.write(str(i))
+        f.write(str(text))
     os.replace(tmp, path)
 
 
@@ -152,21 +159,29 @@ def main():
         pass
     chunks = queue.Queue()
     held = Held()
+    # A sentence's length in bytes, once fetched whole.
+    totals = {}
+    timing = os.path.join(os.path.dirname(position), "timing") if position else None
     # Fetching runs ahead in its own thread: the pipe to the player blocks each
     # write until the audio plays, so fetching from this loop would hold back
     # the next request.
     threading.Thread(target=fetch,
-                     args=(url, voice, speed, lines, start, chunks, held, audio_dir),
+                     args=(url, voice, speed, lines, start, chunks, held, audio_dir, totals),
                      daemon=True).start()
-    current = None
+    current, started, told = None, 0.0, -1
     while (item := chunks.get()) is not None:
         i, chunk = item
         if position and i != current:
             record(position, i)
-            current = i
+            # The 4 KiB pipe makes the first write of a sentence its start in sound.
+            current, started, told = i, time.time(), -1
         out.write(chunk)
         out.flush()
         held.remove(len(chunk))
+        # Written as the sentence starts, and again once its length is known.
+        if timing and told != totals.get(current):
+            told = totals.get(current)
+            record(timing, json.dumps({"sentence": current, "start": started, "bytes": told}))
 
 
 if __name__ == "__main__":
