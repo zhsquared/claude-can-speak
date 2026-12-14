@@ -6,8 +6,12 @@ set -uo pipefail
 
 CCS_CLI="${CCS_CLI:-claude-can-speak}"
 SPEEDS="0.75 1 1.1 1.25 1.5 1.75 2"
+# Holds the voice an engine switch is going to, while it runs.
+SWITCHING="${XDG_RUNTIME_DIR:-/tmp}/claude-can-speak/switching"
 
 cli() { "$CCS_CLI" "$@"; }
+# As the CLI's engine_of: Supertonic's voices, else Kokoro's.
+engine() { case "$1" in supertonic_*) echo supertonic ;; *) echo kokoro ;; esac; }
 
 # One line per item: action, argument and label, separated by tabs.
 item() { printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
@@ -27,7 +31,9 @@ list() {
   done < <(cli state 2>/dev/null)
 
   # The first two lines are fzf's header (--header-lines=2).
-  item none - "$([ "$speech" = on ] && printf '🔊 reading replies' || printf '🔇 not reading replies')   $([ "$playing" = yes ] && printf '▶ playing' || printf '⏸ paused')   ${speed}×   $voice"
+  local switching=""
+  [ -f "$SWITCHING" ] && switching="   ⏳ switching to $(cat "$SWITCHING")"
+  item none - "$([ "$speech" = on ] && printf '🔊 reading replies' || printf '🔇 not reading replies')   $([ "$playing" = yes ] && printf '▶ playing' || printf '⏸ paused')   ${speed}×   $voice$switching"
   if [ "$stale" = yes ]; then
     item none - "⚠ Replies aren't arriving: run /reload-plugins in that chat, then ↻"
   else
@@ -72,9 +78,16 @@ list() {
 run() { # action argument
   case "$1" in
     none) ;;
-    # A voice of the other engine restarts the speech server, which takes up to
-    # half a minute; the panel doesn't wait for it.
-    voice) setsid -f "$CCS_CLI" voice "$2" >/dev/null 2>&1 ;;
+    voice)
+      if [ "$(engine "$2")" = "$(engine "$(cli state 2>/dev/null | sed -n 's/^voice=//p')")" ]; then
+        cli voice "$2" >/dev/null 2>&1
+      else
+        # The other engine restarts the speech server, which takes up to half
+        # a minute; the panel says so instead of waiting.
+        mkdir -p "${SWITCHING%/*}" && printf '%s\n' "$2" >"$SWITCHING"
+        setsid -f bash -c '"$1" voice "$2" >/dev/null 2>&1; rm -f "$3"' _ \
+          "$CCS_CLI" "$2" "$SWITCHING"
+      fi ;;
     section|page|speed) cli "$1" "$2" >/dev/null 2>&1 ;;
     *) cli "$1" >/dev/null 2>&1 ;;
   esac
@@ -94,6 +107,9 @@ fi
 
 export CCS_CLI CCS_PANEL="${BASH_SOURCE[0]}"
 do_item='execute-silent("$CCS_PANEL" run {1} {2})+reload("$CCS_PANEL" list)'
+# fzf 0.44 keeps the cursor's place when the query changes, so typing moves it
+# to the first match; a reload keeps it, so Enter can repeat an item.
 list | fzf --layout=reverse --header-lines=2 --delimiter='\t' --with-nth=3 \
-  --no-sort --info=hidden --prompt='read-aloud > ' \
-  --bind "enter:$do_item" --bind "left-click:$do_item" --bind 'double-click:ignore'
+  --no-sort --exact --info=hidden --prompt='read-aloud > ' \
+  --bind "enter:$do_item" --bind "left-click:$do_item" --bind 'double-click:ignore' \
+  --bind 'change:first'
