@@ -122,6 +122,8 @@ COMMANDS
   typed <chat>                    A message was sent in this chat.
   focus <tab label> <pid>         A Claude tab got focus in VS Code.
   state                           key=value lines for the status bar.
+  bar                             One line for a terminal's status bar, such
+                                  as the Herdr TUI's tab bar.
 
 PLUGIN
   The read-aloud plugin's Stop hook saves every finished reply and, while
@@ -755,6 +757,63 @@ cmd_state() {
   fi
 }
 
+first_line() { # variable file: the file's first line, read without a process
+  local _first=""
+  { IFS= read -r _first || [ -n "$_first" ]; } 2>/dev/null <"$2" || return 1
+  printf -v "$1" '%s' "$_first"
+}
+
+# For a terminal's status bar, run every second: one line about the shown chat.
+# The title and the check that replies arrive start Python, so they refresh at
+# most every 10 seconds. The time of the last check is kept outside CCS_HOME,
+# since a change there makes the Herdr app's block read the state again.
+cmd_bar() {
+  local chat="" pid="" playing=no pos=0 sec=1 count=0 page=0 pages=0
+  local title="" stale=no line checked=0 now out
+  local stamps="${XDG_RUNTIME_DIR:-/tmp}/claude-can-speak"
+  if first_line pid "$PIDFILE" && kill -0 "$pid" 2>/dev/null \
+    && first_line chat "$SPEAKING_CHAT"; then
+    playing=yes
+  else
+    chat="$(target_chat)"
+  fi
+  if [ -f "$ENABLED_FLAG" ]; then out="🔊"; else out="🔇"; fi
+  if [ "$playing" = yes ]; then out+=" ▶"; else out+=" ⏸"; fi
+  if [ -n "$chat" ]; then
+    first_line pos "$CHATS/$chat/position"
+    case "$pos" in ''|*[!0-9]*) pos=0 ;; esac
+    read -r sec count < <(awk -v p="$pos" '
+      NF { if (n == 0 || gap) { k++; if (n <= p) s = k } n++; gap = 0; next }
+      { gap = 1 }
+      END { print (s ? s : 1), k + 0 }' "$CHATS/$chat/reply.txt" 2>/dev/null)
+    [ -f "$CHATS/$chat/pages" ] && read -r page pages < <(awk -v p="$pos" \
+      '$1 <= p { n = NR } END { print (n ? n : 1), NR }' "$CHATS/$chat/pages")
+    printf -v now '%(%s)T' -1
+    if first_line line "$stamps/bar-$chat"; then
+      checked="${line%% *}" stale="${line#* }"
+    fi
+    if [ $((now - ${checked:-0})) -ge 10 ]; then
+      chat_title "$chat" >/dev/null
+      if ! is_file "$chat"; then
+        stale="$(chat_stale "$chat")" stale="${stale%%$'\n'*}"
+      fi
+      mkdir -p "$stamps" && printf '%s %s\n' "$now" "$stale" >"$stamps/bar-$chat"
+    fi
+    first_line title "$CHATS/$chat/title"
+    # Like a VS Code tab: a title over 25 characters shows its first 24 and "…".
+    [ "${#title}" -gt 25 ] && title="${title:0:24}…"
+    [ "${count:-0}" -gt 0 ] && out+=" · § $sec/$count"
+    [ "${pages:-0}" -gt 0 ] && out+=" · p. $page/$pages"
+  fi
+  out+=" · ${SPEED}× · $VOICE"
+  if [ "$stale" = yes ]; then
+    out+=" · ⚠ replies aren't arriving"
+  elif [ -n "$title" ]; then
+    out+=" · $title"
+  fi
+  printf '%s\n' "$out"
+}
+
 cmd_say() {
   local text="$*"
   [ -n "$text" ] || die "usage: claude-can-speak say <text>"
@@ -1068,6 +1127,7 @@ case "${1:-help}" in
   typed)          cmd_typed "${2:-}" ;;
   focus)          cmd_focus "${2:-}" "${3:-}" ;;
   state)          cmd_state ;;
+  bar)            cmd_bar ;;
   start|up)       cmd_start ;;
   stop-server|stop-container) cmd_stop_server ;;
   voice)          shift; cmd_voice "${1:-}" ;;
