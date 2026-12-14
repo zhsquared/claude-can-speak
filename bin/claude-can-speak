@@ -121,6 +121,7 @@ COMMANDS
                     its hook missed. It doesn't play.
   typed <chat>                    A message was sent in this chat.
   focus <tab label> <pid>         A Claude tab got focus in VS Code.
+  focus --chat <chat> <pid>       A chat got focus in the Herdr TUI.
   state                           key=value lines for the status bar.
   bar                             One line for a terminal's status bar, such
                                   as the Herdr TUI's tab bar.
@@ -697,10 +698,19 @@ cmd_typed() { # chat
 # whose title the tab shows. Titles alike, or no match: the chat you last
 # sent a message in. A file being read keeps the focus, so play resumes it
 # after a pause.
-cmd_focus() { # tab-label pid
+cmd_focus() { # tab-label pid, or --chat chat pid
   local label pid="${2:-}" dir id last chat="" matches=()
-  case "$pid" in ''|*[!0-9]*) die "usage: claude-can-speak focus <tab label> <pid>" ;; esac
+  if [ "${1:-}" = --chat ]; then
+    chat="${2:-}" pid="${3:-}"
+    valid_chat "$chat"
+  fi
+  case "$pid" in ''|*[!0-9]*) die "usage: claude-can-speak focus <tab label> <pid>, or focus --chat <chat> <pid>" ;; esac
   if is_file "$(playing_chat)"; then echo "a file is being read; it keeps the focus"; return 0; fi
+  if [ -n "$chat" ]; then
+    write_focus "$chat" "$pid"
+    echo "focused chat: $chat"
+    return 0
+  fi
   label="$(squash_spaces "${1:-}")"
   for dir in "$CHATS"/*/; do
     [ -d "$dir" ] || continue
@@ -1125,7 +1135,7 @@ case "${1:-help}" in
   refresh)        cmd_refresh "${2:-}" ;;
   sentence)       cmd_sentence "${2:-}" ;;
   typed)          cmd_typed "${2:-}" ;;
-  focus)          cmd_focus "${2:-}" "${3:-}" ;;
+  focus)          shift; cmd_focus "$@" ;;
   state)          cmd_state ;;
   bar)            cmd_bar ;;
   start|up)       cmd_start ;;
