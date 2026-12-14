@@ -103,6 +103,8 @@ COMMANDS
   speed [x]         Show or set the speed (0.25 to 4); +0.1 or -0.1 steps it.
   voices            List the voices: Kokoro's graded English ones, best first,
                     then Supertonic's.
+  panel             The controls in a terminal, as the Herdr TUI's popup shows
+                    them (needs fzf).
   help | --help     This text.
 
   A chat is a Claude Code session id. Without one, resume, toggle and replay
@@ -1138,6 +1140,7 @@ case "${1:-help}" in
   focus)          shift; cmd_focus "$@" ;;
   state)          cmd_state ;;
   bar)            cmd_bar ;;
+  panel)          CCS_CLI="$SELF/claude-can-speak" exec "$SELF/../tui/panel" ;;
   start|up)       cmd_start ;;
   stop-server|stop-container) cmd_stop_server ;;
   voice)          shift; cmd_voice "${1:-}" ;;
