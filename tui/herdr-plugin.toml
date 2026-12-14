@@ -1,0 +1,23 @@
+# Read-aloud in the Herdr TUI: follows the focused Claude chat and starts the
+# voice's engine. The tab bar's entry and the keys are in Herdr's config
+# (install.py adds them).
+id = "claude-can-speak.read-aloud"
+name = "Read aloud"
+version = "0.2.0"
+min_herdr_version = "0.9.5"
+description = "Tells claude-can-speak which Claude chat has focus, and starts the voice's engine"
+platforms = ["linux"]
+
+# Docker restarts Kokoro after a reboot, but nothing restarts Supertonic.
+[[startup]]
+command = ["bash", "../bin/claude-can-speak", "start"]
+
+# Every change of focus, to another tab or workspace too, emits pane.focused. A
+# chat started in the focused pane is detected after the pane got the focus.
+[[events]]
+on = "pane.focused"
+command = ["bash", "focus"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["bash", "focus"]

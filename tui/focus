@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Herdr's event hook: tells claude-can-speak which Claude chat has focus. A
+# pane's "focused" in Herdr is per tab, so the hook asks Herdr for the current
+# pane instead of reading the event.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+
+# The session id comes from Herdr's own SessionStart hook in Claude Code.
+session="$("${HERDR_BIN_PATH:-herdr}" pane current 2>/dev/null | python3 -c '
+import json, sys
+pane = json.load(sys.stdin).get("result", {}).get("pane", {})
+session = pane.get("agent_session") or {}
+if pane.get("agent") == "claude" and session.get("kind") == "id":
+    print(session.get("value", ""))' 2>/dev/null)"
+
+# Another pane leaves the last chat focused, as in the Herdr app.
+[ -n "$session" ] || exit 0
+
+# Herdr's server started this hook; the chat stays focused while it runs.
+exec bash ../bin/claude-can-speak focus --chat "$session" "$PPID"
