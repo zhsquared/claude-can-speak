@@ -1,8 +1,8 @@
 # read-aloud (claude-can-speak)
 
-A Claude Code plugin that reads each finished reply aloud in a local voice. Speech comes from [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI), running in Docker on your machine, so nothing leaves it. It works in the terminal and in the VS Code extension, and sending your next message stops the voice.
+A Claude Code plugin that reads each finished reply aloud in a local voice. Speech comes from [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI), running in a Podman or Docker container on your machine, so nothing leaves it. It works in the terminal and in the VS Code extension, and sending your next message stops the voice.
 
-Linux only: playback uses PipeWire's `pw-play`, or PulseAudio's `pacat` in Termux on Android, where a smaller voice, Supertonic, runs without Docker.
+Linux only: playback uses PipeWire's `pw-play`, or PulseAudio's `pacat` in Termux on Android, where a smaller voice, Supertonic, runs without a container.
 
 ## Docs
 

@@ -45,7 +45,7 @@ A popup with the state on top, then one list: play or pause, back, next, stop, f
 
 On `pane.focused` and `pane.agent_detected`, the plugin's hook (`tui/focus`) asks Herdr for the current pane, since Herdr's "focused" on a pane is per tab. When that pane is a Claude chat, the hook runs `claude-can-speak focus --chat <session id> <pid>` with the session id that Herdr's own Claude Code hook reports and the pid of Herdr's server: replies from other chats are saved, not read, and play acts on the focused chat. Focusing any other pane leaves the last chat focused.
 
-When Herdr's server starts, the plugin runs `claude-can-speak start`, since nothing else restarts Supertonic after a reboot (Docker restarts Kokoro).
+When Herdr's server starts, the plugin runs `claude-can-speak start`, since nothing else restarts Supertonic after a reboot (Kokoro's container runtime restarts it).
 
 ## Uninstall
 

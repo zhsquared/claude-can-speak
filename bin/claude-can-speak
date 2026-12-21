@@ -40,6 +40,8 @@ LOG="$CCS_HOME/claude-can-speak.log"
 ENABLED_FLAG="$CCS_HOME/firehose.enabled"
 CONTAINER="${CCS_CONTAINER:-kokoro}"
 IMAGE="${CCS_IMAGE:-ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0}"
+# Podman when it is installed: it runs the container as the user, with no root daemon or group.
+RUNTIME="${CCS_RUNTIME:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}"
 
 mkdir -p "$CCS_HOME" 2>/dev/null || true
 
@@ -55,18 +57,16 @@ CCS_SHERPA_VOICES="F5,F1"
 
 die() { echo "claude-can-speak: $*" >&2; exit 1; }
 
-# Docker runs the speech server (Kokoro-FastAPI). Check for it with a clear,
-# actionable error.
-require_docker() {
-  command -v docker >/dev/null 2>&1 || die \
-"Docker is required but was not found.
+# A container runtime, Podman or Docker, runs the speech server (Kokoro-FastAPI).
+# Check for it with a clear, actionable error.
+require_runtime() {
+  command -v "$RUNTIME" >/dev/null 2>&1 || die \
+"Podman or Docker is required but $RUNTIME was not found.
   claude-can-speak runs its speech server, Kokoro-FastAPI, in a container.
-  Install Docker, then retry:
-    https://docs.docker.com/get-docker/"
-  docker info >/dev/null 2>&1 || die \
-"Docker is installed but the daemon is not reachable.
-  Start Docker (e.g. 'systemctl --user start docker' or Docker Desktop) and retry.
-  On Linux you may need to be in the 'docker' group: https://docs.docker.com/engine/install/linux-postinstall/"
+  Install Podman (https://podman.io/docs/installation) or Docker, then retry."
+  "$RUNTIME" info >/dev/null 2>&1 || die \
+"$RUNTIME is installed but not answering ('$RUNTIME info' fails).
+  With Docker on Linux your user may need the 'docker' group; Podman needs none."
 }
 
 cmd_help() {
@@ -94,9 +94,10 @@ COMMANDS
   read <file>       Read a markdown or text file or a PDF, from its saved place.
   page <n>          Play the PDF being read from page n.
   start | up        Start the speech server for the voice: Supertonic for a
-                    supertonic_ voice, else the Kokoro container (restarts with
-                    Docker). The other engine stops first: both use one port.
-  stop-server       Stop the speech server; with Docker, remove its container.
+                    supertonic_ voice, else the Kokoro container, in Podman when
+                    installed, else Docker (CCS_RUNTIME picks), restarting at
+                    login. The other engine stops first: both use one port.
+  stop-server       Stop the speech server; for Kokoro, remove its container.
                     (stop-container is the same command.)
   voice <name>      Set the voice; a reply playing restarts its sentence in it.
                     A voice of the other engine switches the engine.
@@ -167,8 +168,8 @@ engine_name() { # engine
 }
 
 container_running() {
-  command -v docker >/dev/null 2>&1 \
-    && docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true
+  command -v "$RUNTIME" >/dev/null 2>&1 \
+    && "$RUNTIME" inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true
 }
 
 # The engine serving CCS_URL now, if any.
@@ -185,7 +186,7 @@ check_engine() { # engine
     [ -x "$CCS_SHERPA_PYTHON" ] || die "no sherpa-onnx Python at $CCS_SHERPA_PYTHON (see docs/phone.md)"
     [ -d "$CCS_SHERPA_MODEL" ] || die "no Supertonic model at $CCS_SHERPA_MODEL (see docs/phone.md)"
   else
-    require_docker
+    require_runtime
   fi
 }
 
@@ -200,7 +201,7 @@ stop_engine() { # engine
     fi
     rm -f "$SERVER_PID"
   else
-    docker stop "$CONTAINER" >/dev/null 2>&1 || true
+    "$RUNTIME" stop "$CONTAINER" >/dev/null 2>&1 || true
   fi
 }
 
@@ -243,12 +244,16 @@ start_docker() {
     echo "container $CONTAINER already running"; return 0
   fi
   # A container a switch to Supertonic stopped starts again as it was.
-  if [ "$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null)" = "$IMAGE" ] \
-    && docker start "$CONTAINER" >/dev/null 2>&1; then
+  if [ "$("$RUNTIME" inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null)" = "$IMAGE" ] \
+    && "$RUNTIME" start "$CONTAINER" >/dev/null 2>&1; then
     echo "started $CONTAINER again; ready at $CCS_URL in a few seconds"; return 0
   fi
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  docker run -d --name "$CONTAINER" --restart unless-stopped \
+  "$RUNTIME" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  # Rootless Podman has no daemon to honor the restart policy at boot; its user unit does.
+  if [ "$RUNTIME" = podman ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --user enable podman-restart.service >/dev/null 2>&1 || true
+  fi
+  "$RUNTIME" run -d --name "$CONTAINER" --restart unless-stopped \
     -p 127.0.0.1:8880:8880 "$IMAGE" >/dev/null \
     && echo "started $CONTAINER ($IMAGE); ready at $CCS_URL in a few seconds"
 }
@@ -273,8 +278,8 @@ cmd_stop_server() {
     stop_engine sherpa
     echo "stopped the Supertonic server"; stopped=1
   fi
-  if command -v docker >/dev/null 2>&1 && docker inspect "$CONTAINER" >/dev/null 2>&1; then
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 && echo "removed $CONTAINER"; stopped=1
+  if command -v "$RUNTIME" >/dev/null 2>&1 && "$RUNTIME" inspect "$CONTAINER" >/dev/null 2>&1; then
+    "$RUNTIME" rm -f "$CONTAINER" >/dev/null 2>&1 && echo "removed $CONTAINER"; stopped=1
   fi
   [ -n "$stopped" ] || echo "no server to stop"
   rm -f "$SERVER_PID"
@@ -982,7 +987,7 @@ cmd_status() {
   printf 'engine       : '
   case "$(running_engine)" in
     sherpa) echo "Supertonic through sherpa-onnx, pid $(server_pid)" ;;
-    docker) echo "Kokoro in container $CONTAINER ($IMAGE)" ;;
+    docker) echo "Kokoro in $RUNTIME container $CONTAINER ($IMAGE)" ;;
     *) echo "none running (run: start)" ;;
   esac
 }
@@ -1054,11 +1059,11 @@ cmd_speed() { # x, or +0.1 / -0.1 from the current speed
   echo "speed $new"
 }
 
-# Kokoro's voices as its server lists them (JSON), where Docker runs: read from
+# Kokoro's voices as its server lists them (JSON), where a container runtime runs: read from
 # the server while it runs, and saved for while Supertonic does.
 kokoro_voice_list() {
   local json
-  command -v docker >/dev/null 2>&1 || return 1
+  command -v "$RUNTIME" >/dev/null 2>&1 || return 1
   if [ "$(running_engine)" = docker ] && json="$(curl -sf --max-time 3 "$CCS_URL/v1/audio/voices")"; then
     printf '%s' "$json" >"$KOKORO_VOICES"
   fi

@@ -3,7 +3,7 @@
 ## Requirements
 
 - Linux with PipeWire (`pw-play`). On an Android phone, see [Install on an Android phone](phone.md).
-- Docker, runnable by your user without `sudo`.
+- Podman (preferred: rootless, no daemon) or Docker runnable by your user without `sudo`. `CCS_RUNTIME=docker` picks Docker when both are installed.
 - `python3` and `curl`.
 - `pdftotext` (package `poppler-utils`), only to read PDFs.
 - Claude Code, in the terminal or the VS Code extension.
@@ -17,7 +17,7 @@
    cd claude-can-speak.repo
    ```
 
-2. Start the speech server. The first start downloads the Kokoro-FastAPI image (about 4.9 GB). The container restarts with Docker, so it is ready at every login.
+2. Start the speech server. The first start downloads the Kokoro-FastAPI image (about 4.9 GB). Its restart policy brings it back at every login: Docker's daemon does it, and under Podman `start` enables the user unit `podman-restart.service`.
 
    ```sh
    bin/claude-can-speak start
@@ -61,5 +61,5 @@ claude plugin marketplace remove zhsquared
 claude-can-speak stop-container
 rm ~/.local/bin/claude-can-speak
 rm -rf ~/.config/claude-can-speak
-docker image rm ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0
+podman image rm ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0   # or: docker image rm ...
 ```

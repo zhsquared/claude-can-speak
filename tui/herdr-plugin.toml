@@ -8,7 +8,7 @@ min_herdr_version = "0.9.5"
 description = "Tells claude-can-speak which Claude chat has focus, and starts the voice's engine"
 platforms = ["linux"]
 
-# Docker restarts Kokoro after a reboot, but nothing restarts Supertonic.
+# The container runtime restarts Kokoro after a reboot, but nothing restarts Supertonic.
 [[startup]]
 command = ["bash", "../bin/claude-can-speak", "start"]
 
